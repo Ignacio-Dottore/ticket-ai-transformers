@@ -1,5 +1,4 @@
-# 🎫 TicketAI – Transformer-Based Ticket Management Optimization  
-# 🎫 TicketAI – Optimización de la Gestión de Tickets mediante Transformers  
+# 🎫 TicketAI – Transformer-Based Ticket Management Optimization   
 
 ---
 
@@ -81,8 +80,11 @@ Copy code
 
 ## 🚀 Quick Start / Inicio rápido
 
+---
 
 ## 📊 Results / Resultados
+
+---
 
 ## 📚 Credits
 
