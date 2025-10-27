@@ -1,0 +1,42 @@
+# ===============================
+# Python cache / compiled files
+# ===============================
+__pycache__/
+*.py[cod]
+*.pkl
+*.pt
+*.bin
+*.zip
+*.gz
+*.xz
+*.parquet
+*.h5
+
+# ===============================
+# Virtual environments
+# ===============================
+.venv/
+env/
+venv/
+
+# ===============================
+# Data and temporary files
+# ===============================
+data/
+results/
+.ipynb_checkpoints/
+*.csv
+*.xlsx
+*.pt
+*.pkl
+*.bin
+*.zip
+*.gz
+*.xz
+*.parquet
+*.h5
+# ===============================
+# System / IDE files
+# ===============================
+.DS_Store
+.vscode/
