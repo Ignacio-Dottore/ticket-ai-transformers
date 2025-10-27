@@ -47,35 +47,6 @@ Fue desarrollado originalmente como parte de mi *Tesis de Maestría en Ingenier�
 
 ## 🧱 Project Structure / Estructura del proyecto
 
-TicketAI/
-│
-├── .venv/ # Virtual environment / Entorno virtual
-├── notebooks/ # EDA, baseline, and Transformer experiments
-│ ├── 01_eda.ipynb
-│ ├── 02_baseline_tfidf.ipynb
-│ ├── 03_transformer.ipynb
-│ └── 04_eval.ipynb
-│
-├── src/ # Modular code / Código modular
-│ ├── preprocessing.py
-│ ├── train_baseline.py
-│ ├── train_transformer.py
-│ └── evaluate.py
-│
-├── data/ # Ticket dataset / Datos (CSV simulados o reales)
-├── results/ # Metrics, graphs, models
-│ ├── baseline_metrics.json
-│ ├── transformer_metrics.json
-│ └── confusion_matrix.png
-│
-├── app/demo.py # Streamlit demo app
-├── requirements.txt # Dependencies / Dependencias
-├── .gitignore
-└── README.md
-
-yaml
-Copy code
-
 ---
 
 ## 🚀 Quick Start / Inicio rápido
