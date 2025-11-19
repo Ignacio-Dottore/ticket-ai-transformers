@@ -24,9 +24,9 @@ log = logging.getLogger(__name__)
 # CONFIG
 # ----------------------------------------------------
 MODEL_PATH = "/home/dotto/models/bge-m3"
-INPUT_PATH = "../results/tickets_full_narratives.csv"
-EMB_PATH   = "../results/ticket_embeddings.npy"
-META_PATH  = "../results/ticket_metadata.json"
+INPUT_PATH = "results/tickets_full_narratives.csv"
+EMB_PATH   = "results/ticket_embeddings.npy"
+META_PATH  = "results/ticket_metadata.json"
 
 BATCH_SIZE = 64            # You may increase to 128 after testing
 MAX_SEQ_LEN = 512
