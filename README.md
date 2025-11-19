@@ -36,24 +36,80 @@ Fue desarrollado originalmente como parte de mi *Tesis de Maestría en Ingenier�
 
 | Area / Área | Tools / Herramientas |
 |--------------|----------------------|
-| Programming / Programación | Python 3.10, Jupyter Notebook |
-| ML / IA | PyTorch, Hugging Face Transformers |
+| Programming / Programación | Python 3.10, Poetry / pip, Jupyter |
+| ML / IA | PyTorch, Hugging Face Transformers, FAISS |
 | Data | Pandas, NumPy, Scikit-learn |
 | Visualization / Visualización | Matplotlib, Seaborn |
+| Orchestration / Orquestación | Config-driven pipelines (`src/pipeline/*`, `scripts/run_*`) |
 | Deployment / Despliegue | Streamlit, FastAPI (optional) |
-| Version Control / Control de versiones | Git + GitHub |
 
 ---
 
 ## 🧱 Project Structure / Estructura del proyecto
 
+```
+TicketAI
+├── config/                 # YAML configs (cleaning, dedup, embeddings)
+├── data/                   # raw / processed CSVs (not committed)
+├── notebooks/              # exploratory analysis + reporting
+├── scripts/                # thin CLI entry points (run_* pipelines)
+├── src/
+│   ├── pipeline/           # reusable cleaning/dedup/embedding modules
+│   └── utils/              # config + shared helpers
+├── results/                # generated datasets, embeddings, metrics
+├── requirements.txt        # Python dependencies
+└── README.md
+```
+
+Each script simply loads a YAML config and calls the matching module, making the order and parameters explicit and reproducible.
+
 ---
 
 ## 🚀 Quick Start / Inicio rápido
 
+**1. Environment / Entorno**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+**2. Run the pipeline / Ejecutar la canalización**
+
+```
+# 1) Clean raw tickets / Limpiar tickets crudos
+python scripts/run_tickets_cleaning.py --config config/tickets_cleaning.yaml
+
+# 2) Clean raw comments / Limpiar comentarios
+python scripts/run_comments_cleaning.py --config config/comments_cleaning.yaml
+
+# 3) Deduplicate tickets / Deduplicar tickets
+python scripts/run_tickets_dedup.py --config config/dedup_tickets.yaml
+
+# 4) Deduplicate comments / Deduplicar comentarios
+python scripts/run_comments_dedup.py --config config/dedup_comments.yaml
+
+# 5) Build ticket embeddings / Generar embeddings
+python scripts/run_embed_tickets.py --config config/embed_tickets.yaml
+```
+
+Each command produces deterministic outputs under `data/processed` or `results/`. Edit the YAML files if you need to point at other datasets or tweak thresholds.
+
+**3. Inspect results / Inspeccionar resultados**  
+Open the notebooks (e.g., `notebooks/1_data_cleaning.ipynb`) after rerunning the pipeline to visualize the cleaned datasets, hybrid narratives, and downstream models.
+
 ---
 
 ## 📊 Results / Resultados
+
+Key deliverables (updated as the project evolves):
+
+- `data/processed/tickets_clean.csv` – fully cleaned ticket dataset with normalized metadata.
+- `data/processed/comments_clean.csv` – cleaned comments with reliable timestamps.
+- `results/deduped/…` – semantic deduplication outputs (clean + removed pairs).
+- `results/ticket_embeddings.npy` + `results/ticket_metadata.json` – multilingual embeddings for RAG / retrieval tasks.
+
+Experiments on internal benchmarks show double-digit reductions in duplicate tickets and a noticeable improvement in downstream classifier accuracy (detailed metrics coming soon).
 
 ---
 
