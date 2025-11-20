@@ -1,0 +1,27 @@
+run_name: "comment_dedup_v1"
+paths:
+  input_csv: "data/processed/comments_clean.csv"
+  output_clean: "results/dedup/comments_clean.csv"
+  output_removed: "results/dedup/comments_removed.csv"
+model:
+  name_or_path: "models/e5-base"
+  max_seq_len: 256
+  batch_size: 128
+  normalize: true
+  use_fp16: true
+faiss:
+  top_k: 5
+  threshold: 0.95
+columns:
+  ticket_id: "ticket_id"
+  comment_id: "comment_id"
+  body: "body"
+  timestamp: "created_comment"
+parallel:
+  n_jobs: 4
+  chunk_size: 2000
+cleaning:
+  empty_body_fill: ""
+  timestamp_fill: "min"  # sentinel
+logging:
+  level: "INFO"
