@@ -1,0 +1,22 @@
+run_name: "ticket_dedup_v1"
+paths:
+  input_csv: "data/processed/tickets_clean.csv"
+  output_clean: "results/deduped/tickets_clean.csv"
+  output_removed: "results/deduped/tickets_removed.csv"
+model:
+  name_or_path: "models/e5-base"
+  max_seq_len: 512
+  batch_size: 32
+  normalize: true
+faiss:
+  top_k: 5
+  threshold: 0.99
+  use_gpu: true
+columns:
+  text_inputs:
+    - summary
+    - description
+cleaning:
+  empty_description_fill: "Sin descripcion adicional."
+logging:
+  level: "INFO"
