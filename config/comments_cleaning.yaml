@@ -1,0 +1,24 @@
+paths:
+  input_csv: "data/raw/comments.csv"
+  output_clean: "data/processed/comments_clean.csv"
+
+columns:
+  required:
+    - comment_id
+    - ticket_id
+    - body
+    - created_comment
+  text_normalize:
+    - body
+  date_parse:
+    - created_comment
+
+cleaning:
+  empty_body_fill: ""
+  strip_whitespace: true
+  drop_duplicates_subset:
+    - comment_id
+  drop_null_ticket_ids: true
+
+logging:
+  level: "INFO"
