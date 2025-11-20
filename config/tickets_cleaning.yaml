@@ -1,0 +1,3 @@
+paths:
+  input_csv: data/dummy.csv
+  output_clean: data/processed/tickets_clean.csv
