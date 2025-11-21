@@ -1,17 +1,19 @@
-run_name: "ticket_dedup_v1"
+run_name: "tickets_dedup"
 paths:
-  input_csv: "data/processed/tickets_clean.csv"
-  output_clean: "results/deduped/tickets_clean.csv"
-  output_removed: "results/deduped/tickets_removed.csv"
+  input_csv: "data/tickets_clean.csv"
+  output_clean: "results/tickets_clean_deduped.csv"
+  output_removed: "results/tickets_clean_duplicates_removed.csv"
 model:
   name_or_path: "models/e5-base"
   max_seq_len: 512
   batch_size: 32
   normalize: true
+  force_cpu: false
 faiss:
   top_k: 5
   threshold: 0.99
-  use_gpu: true
+  use_gpu: false
+  search_batch_size: 1024
 columns:
   text_inputs:
     - summary
