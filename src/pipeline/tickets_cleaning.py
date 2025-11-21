@@ -1,4 +1,3 @@
-# src/pipeline/tickets_cleaning.py
 from __future__ import annotations
 
 import ast
@@ -9,10 +8,31 @@ from typing import Dict, Iterable, List
 import numpy as np
 import pandas as pd
 
-
 # ----------------------------------------------------------------------
 # Static helpers / defaults extracted from the notebook
 # ----------------------------------------------------------------------
+
+NOTEBOOK_COLUMN_ORDER = [
+    "id", "key", "applications", "classification", "epic_link", "group",
+    "escalated_incident", "resolved", "created", "acceptance_criteria",
+    "updated", "description", "summary", "devices", "organizations",
+    "due_date", "epic_name", "resolution_id", "resolution_name",
+    "customer_id", "customer_value", "product_id", "product_value",
+    "escalate_to_id", "escalate_to_key", "escalate_to_name", "proyecto_id",
+    "proyecto_key", "requested_by_key", "requested_by_name", "assignee_key",
+    "assignee_name", "creator_key", "creator_name", "issue_type_id",
+    "issue_type_name", "issue_type_description", "project_id", "project_key",
+    "project_name", "status_id", "status_name", "internal_external_id",
+    "internal_external_value", "impact_id", "impact_value",
+    "development_request_id", "development_request_value",
+    "project_systems_id", "project_systems_value", "progress_progress",
+    "progress_total", "progress_percent", "parent_summary", "priority_name",
+    "priority_id", "status_name_clean", "labels_list", "labels",
+    "is_resolved", "customer_missing", "group_missing", "project_missing",
+    "components_id", "components_name", "components_description",
+    "fix_version_id", "fix_version_name", "fix_version_description",
+    "resolved_missing_updated_present", "work_ratio",
+]
 
 DROP_COLUMNS = [
     "expand", "self", "Satisfacción", "Escalado SYM", "Sprint",
@@ -54,7 +74,7 @@ DROP_COLUMNS = [
     "Informed", "Áreas de conocimiento", "Analista funcional", "Accountable",
     "Notas de versión WO", "Plan de contingencia", "Tipo de despliegue",
     "Tipo", "Solicitud Averia", "Criticidad", "Servicio de Ciberseguridad",
-    "Falso positivo", "Work Ratio",
+    "Falso positivo", "Work Ratio", "affects_version",
 ]
 
 RENAME_MAP = {
@@ -108,7 +128,6 @@ RENAME_MAP = {
     "parent": "parent",
 }
 
-# columns that contain serialized dicts
 DICT_COLUMNS = [
     "resolution", "priority", "customer", "product", "escalate_to",
     "proyecto", "requested_by", "assignee", "creator", "issue_type",
@@ -147,7 +166,7 @@ TEXT_NORMALIZE_COLS = [
     "components_description", "fix_version_name", "fix_version_description",
 ]
 
-PRIORITY_NAME_MAP = {
+PRIORITY_NAME_MAP: Dict[str, str] = {
     "Highest": "highest",
     "High": "high",
     "Medium": "medium",
@@ -165,9 +184,87 @@ PRIORITY_NAME_MAP = {
     "Baja": "low",
     "No Priority": "no priority",
 }
-PRIORITY_ID_MAP = {
-    "-1": -1, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
-    "6": 1, "7": 2, "8": 3, "9": 4, "10": 5,
+PRIORITY_ID_MAP: Dict[str, int] = {
+    "-1": -1,
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "10000": 1,
+    "10103": 1,
+    "10104": 1,
+    "10200": 1,
+    "10203": 1,
+    "10001": 4,
+    "10102": 2,
+    "10101": 3,
+    "10100": 4,
+    "10201": 4,
+  }
+STATUS_STAGE_MAP: Dict[str, str] = {
+    "done": "done",
+    "closed": "done",
+    "resolved": "done",
+    "validacion final": "done",
+    "validada": "done",
+    "analysis completed": "done",
+    "ready to go live": "done",
+    "subido a pro": "done",
+    "pending version dev": "done",
+    "pending version pre": "done",
+    "subido a pre": "done",
+    "subido a dev": "done",
+    "ready for release": "done",
+    "unable to reproduce": "done",
+    "ux validation": "done",
+    "acceptance test": "done",
+    "en pruebas": "done",
+    "to do": "to do",
+    "backlog": "to do",
+    "open": "to do",
+    "abierta": "to do",
+    "selected for development": "to do",
+    "ready for develop": "to do",
+    "refinement": "to do",
+    "analysis": "to do",
+    "in analysis": "to do",
+    "en análisis": "to do",
+    "subido a dev": "to do",
+    "in progress": "in progress",
+    "ready for qa": "in progress",
+    "ready for release": "in progress",
+    "escalado a otros departamentos": "in progress",
+    "validación del desarrollo": "in progress",
+    "code review": "in progress",
+    "pendiente de aprobación": "in progress",
+    "pendiente de aprobación nivel 1": "in progress",
+    "pendiente de validación": "in progress",
+    "implantación": "in progress",
+    "waiting for reporter clarifications": "in progress",
+    "awaiting implementation": "in progress",
+    "ready for ux": "in progress",
+    "pending version": "in progress",
+    "mandar respuesta": "in progress",
+    "in review": "in progress",
+    "blocked": "on hold",
+    "pendiente de información": "on hold",
+    "waiting for the client": "on hold",
+    "customer pending": "on hold",
+    "priorization pending": "on hold",
+    "esperando otros desarrollos": "on hold",
+    "pending of external": "on hold",
+    "pendiente de aprobación opcional": "on hold",
+    "scaling": "on hold",
+    "pending customer validation": "on hold",
+    "test (qa)": "testing",
+    "test dev": "testing",
+    "test qa": "testing",
+    "cancelled": "cancelled",
+    "canceled": "cancelled",
+    "declined": "cancelled",
+    "rechazada": "cancelled",
+    "returned": "cancelled",
 }
 
 IMPACT_VALUE_MAP = {
@@ -179,24 +276,6 @@ IMPACT_VALUE_MAP = {
     "No Impact": "no impact",
 }
 IMPACT_ID_MAP = {-1: -1, 11300: 11300, 11301: 11301, 11302: 11302, 11407: 11407, 11408: 11407}
-
-STATUS_STAGE_MAP = {
-    "to do": "to do",
-    "en desarrollo": "in progress",
-    "in progress": "in progress",
-    "pendiente de aprobación": "in progress",
-    "blocked": "on hold",
-    "waiting for the client": "on hold",
-    "pending customer validation": "on hold",
-    "test (qa)": "testing",
-    "test qa": "testing",
-    "cancelled": "cancelled",
-    "returned": "cancelled",
-    "done": "done",
-    "resolved": "done",
-    "closed": "done",
-    # ... extend with the rest of your mapping from the notebook ...
-}
 
 LIST_DICT_COLUMNS = ["components", "fix_version"]
 LIST_DICT_DEFAULTS = {
@@ -274,7 +353,7 @@ def clean_columns(df: pd.DataFrame) -> pd.DataFrame:
         "internal_external_value": "no value",
         "development_request_value": "no development request",
         "impact_value": "no impact",
-        "project_systems_value": "no value",
+        "project_systems_value": "no project or system",
         "parent_summary": "no summary",
         "parent_priority": "no priority",
     }
@@ -308,6 +387,23 @@ def clean_columns(df: pd.DataFrame) -> pd.DataFrame:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
+    # Notebook-style numeric defaults
+    fill_minus_one = [
+        "resolution_id", "priority_id", "customer_id", "product_id",
+        "organisations_id", "escalate_to_id", "proyecto_id", "issue_type_id",
+        "project_id", "status_id", "internal_external_id", "impact_id",
+        "project_systems_id", "development_request_id",
+        "components_id", "fix_version_id",
+    ]
+    for col in fill_minus_one:
+        if col in df.columns:
+            df[col] = df[col].fillna(-1).astype("Int64")
+
+    fill_zero = ["progress_progress", "progress_total", "progress_percent"]
+    for col in fill_zero:
+        if col in df.columns:
+            df[col] = df[col].fillna(0).astype("Int64")
+
     for col, default in key_defaults.items():
         if col in df.columns:
             df[col] = df[col].fillna(default).astype(str)
@@ -327,7 +423,6 @@ def normalize_text_series(series: pd.Series) -> pd.Series:
 def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
 
-    # Organisations to text
     if "organisations" in df.columns:
         def extract_org(value):
             parsed = _literal_eval_safe(value)
@@ -339,7 +434,6 @@ def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
 
         df["organisations"] = df["organisations"].apply(extract_org)
 
-    # Merge duplicated organisation/project columns
     if {"organisations", "organizaciones"}.issubset(df.columns):
         mask_missing = df["organizaciones"].isna() & df["organisations"].notna()
         df.loc[mask_missing, "organizaciones"] = df.loc[mask_missing, "organisations"]
@@ -374,9 +468,7 @@ def expand_list_dicts(df: pd.DataFrame) -> pd.DataFrame:
         parsed = out[col].apply(
             lambda x: _literal_eval_safe(x) if isinstance(_literal_eval_safe(x), list) else []
         )
-        parsed = parsed.apply(
-            lambda lst: lst if lst else [defaults]
-        )
+        parsed = parsed.apply(lambda lst: lst if lst else [defaults])
         for key in defaults.keys():
             out[f"{col}_{key}"] = parsed.apply(
                 lambda lst: "; ".join(str(item.get(key, defaults[key])) for item in lst)
@@ -398,49 +490,70 @@ def clean_listlike_columns(df: pd.DataFrame) -> pd.DataFrame:
                 if isinstance(_literal_eval_safe(x), list) and _literal_eval_safe(x)
                 else default
             )
-        )
-    # labels -> explode and rejoin
+            )
     if "labels" in out.columns:
-        out["labels_list"] = (
+        parsed = (
             out["labels"]
             .fillna("[]")
             .apply(lambda x: ast.literal_eval(x) if isinstance(x, str) else [])
         )
-        out["labels_list"] = out["labels_list"].apply(lambda lst: lst if lst else ["no_label"])
-        out["labels"] = out["labels_list"].apply("; ".join)
-        out = out.drop(columns="labels_list")
+        parsed = parsed.apply(lambda lst: lst if lst else ["no_label"])
+        out["labels_list"] = parsed
+        out["labels"] = parsed.apply(lambda lst: "; ".join(lst))
     return out
 
 
 def normalize_priorities(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     if "priority_name" in df.columns:
-        df["priority_name"] = normalize_text_series(df["priority_name"]).map(
-            PRIORITY_NAME_MAP
-        )
-    if "priority_id" in df.columns:
-        df["priority_id"] = (
-            df["priority_id"]
-            .astype("Int64")
+        name_std = (
+            df["priority_name"]
             .astype(str)
-            .map(PRIORITY_ID_MAP)
-            .astype("Int64")
+            .str.strip()
+            .map(PRIORITY_NAME_MAP)
+            .fillna(df["priority_name"])
         )
+        df["priority_name"] = name_std
+    if "priority_id" in df.columns:
+        id_std = (
+            df["priority_id"]
+            .astype(str)
+            .str.strip()
+            .map(PRIORITY_ID_MAP)
+        )
+        # fall back to numeric coercion when mapping misses
+        fallback = pd.to_numeric(df["priority_id"], errors="coerce")
+        df["priority_id"] = id_std.fillna(fallback).astype("Int64")
     return df
 
 
 def normalize_status_impact(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    if "status_name" in df.columns:
-        normalized = normalize_text_series(df["status_name"])
-        df["status_stage"] = normalized.map(
-            {k.lower(): v for k, v in STATUS_STAGE_MAP.items()}
+
+    def normalize_status_text(val):
+        if pd.isna(val):
+            return val
+        s = str(val).strip().lower()
+        return (
+            s.replace("á", "a")
+             .replace("é", "e")
+             .replace("í", "i")
+             .replace("ó", "o")
+             .replace("ú", "u")
         )
+
+    if "status_name" in df.columns:
+        df["status_name_clean"] = df["status_name"].apply(normalize_status_text)
+        normalized_map = {normalize_status_text(k): v for k, v in STATUS_STAGE_MAP.items()}
+        df["status_name"] = df["status_name_clean"].map(normalized_map)
+        df["status_name"] = df["status_name"].fillna(df["status_name_clean"])  # keep original when unmapped
+
     if "impact_value" in df.columns:
         df["impact_value"] = df["impact_value"].map(IMPACT_VALUE_MAP)
     if "impact_id" in df.columns:
         df["impact_id"] = df["impact_id"].map(IMPACT_ID_MAP).astype("Int64")
     return df
+
 
 
 def fill_invariants(df: pd.DataFrame) -> pd.DataFrame:
@@ -451,7 +564,7 @@ def fill_invariants(df: pd.DataFrame) -> pd.DataFrame:
     fill_defaults = {
         "group": "no group",
         "acceptance_criteria": "no criteria",
-        "nombre_proyecto": "no project",
+        "nombre_proyecto": "no criteria",
         "epic_link": "no epic link",
         "epic_name": "no epic name",
         "project_systems_value": "no project or system",
@@ -539,6 +652,8 @@ def run(config: DataCleaningConfig) -> pd.DataFrame:
     df = parse_dates(df)
     df = compute_progress(df)
     df = normalize_text_columns(df)
+
+    df = df[[c for c in NOTEBOOK_COLUMN_ORDER if c in df.columns]]
 
     save_tickets(df, config.output_clean_path)
     return df
