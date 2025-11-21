@@ -56,9 +56,26 @@ class CommentCleaningConfig:
         self.date_columns = self.date_columns or DEFAULT_DATE_COLUMNS
         self.corrupted_body_values = self.corrupted_body_values or DEFAULT_CORRUPTED_BODY_VALUES
 
+    @classmethod
+    def from_dict(cls, data: Dict) -> "CommentCleaningConfig":
+        paths = data.get("paths", {})
+        return cls(
+            raw_comments_path=Path(paths.get("input_csv", "")),
+            output_clean_path=Path(paths.get("output_clean", "")),
+            drop_columns=data.get("drop_columns"),
+            rename_map=data.get("rename_map"),
+            date_columns=data.get("date_columns"),
+            corrupted_body_values=data.get("corrupted_body_values"),
+        )
+
 
 def load_comments(path: Path) -> pd.DataFrame:
-    return pd.read_csv(path, low_memory=False)
+    return pd.read_csv(
+        path,
+        low_memory=False,
+        on_bad_lines="skip",
+        index_col=0,
+    )
 
 
 def drop_columns(df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
@@ -87,7 +104,7 @@ def extract_comment_id(df: pd.DataFrame) -> pd.DataFrame:
     df["comment_id"] = (
         df["self"]
         .astype(str)
-        .str.extract(r"comment/(\\d+)")
+        .str.extract(r"comment/(\d+)")
         .astype("Int64")
     )
     return df
@@ -109,7 +126,7 @@ def extract_ticket_id(df: pd.DataFrame) -> pd.DataFrame:
     df["ticket_id"] = (
         df["self"]
         .astype(str)
-        .str.extract(r"/issue/(\\d+)/")
+        .str.extract(r"/issue/(\d+)/")
         .astype(float)
         .astype("Int64")
     )
