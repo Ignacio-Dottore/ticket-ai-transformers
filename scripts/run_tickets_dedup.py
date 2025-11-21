@@ -1,7 +1,6 @@
 from pathlib import Path
 import argparse
-
-from src.pipeline import deduplication
+from src.pipeline import tickets_dedup
 from src.utils.config import DedupConfig, load_yaml_config
 
 
@@ -18,7 +17,7 @@ def parse_args():
 def main():
     args = parse_args()
     cfg = DedupConfig(**load_yaml_config(Path(args.config)))
-    deduplication.run(cfg)
+    tickets_dedup.run(cfg)
 
 
 if __name__ == "__main__":
