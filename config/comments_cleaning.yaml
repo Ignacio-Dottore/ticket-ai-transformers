@@ -1,6 +1,6 @@
 paths:
   input_csv: "data/raw/comments.csv"
-  output_clean: "data/processed/comments_clean.csv"
+  output_clean: "data/processed/comments_clean2.csv"
 
 columns:
   required:
