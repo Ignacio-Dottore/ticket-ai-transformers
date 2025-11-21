@@ -1,7 +1,7 @@
 from pathlib import Path
 import argparse
 
-from pipeline import comments_cleaning  # create this module similar to data_cleaning
+from src.pipeline import comments_cleaning  # create this module similar to data_cleaning
 from src.utils.config import load_yaml_config
 
 
