@@ -120,6 +120,15 @@ def run(cfg: DedupConfig):
     tickets = build_document_text(tickets, cfg)
     model, device = load_model(cfg)
     embeddings = encode_text(tickets, model, cfg, device)
+
+    # Let FAISS use multiple CPU threads where applicable
+    if cfg.model.get("faiss_threads"):
+        try:
+            faiss.omp_set_num_threads(cfg.model["faiss_threads"])
+            print(f"[tickets_dedup] FAISS threads set to {cfg.model['faiss_threads']}.")
+        except Exception as exc:
+            print(f"[tickets_dedup] Could not set FAISS threads: {exc}")
+
     clean_df, dup_df = find_duplicates(tickets, embeddings, cfg)
     save_outputs(clean_df, dup_df, cfg)
     print(f"[tickets_dedup] Removed {len(dup_df):,} duplicates; remaining {len(clean_df):,}.")
