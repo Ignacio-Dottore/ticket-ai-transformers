@@ -1,7 +1,7 @@
 from pathlib import Path
 import argparse
 
-from pipeline import comments_dedup
+from src.pipeline import comments_dedup
 from src.utils.config import load_yaml_config  # assumes returns dict
 
 
