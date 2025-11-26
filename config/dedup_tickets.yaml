@@ -1,8 +1,8 @@
-run_name: "tickets_dedup"
+run_name: "tickets_dedup_v1"
 paths:
   input_csv: "data/tickets_clean.csv"
-  output_clean: "results/tickets_clean_deduped.csv"
-  output_removed: "results/tickets_clean_duplicates_removed.csv"
+  output_clean: "results/dedup/tickets_clean_deduped.csv"
+  output_removed: "results/dedup/tickets_clean_duplicates_removed.csv"
 model:
   name_or_path: "models/e5-base"
   max_seq_len: 512
