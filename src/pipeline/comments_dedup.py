@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Tuple
+import os
 
 import faiss
 import numpy as np
@@ -40,7 +41,10 @@ def _resolve(path: str | Path) -> Path:
 
 
 def load_comments(cfg: CommentDedupConfig) -> pd.DataFrame:
-    df = pd.read_csv(_resolve(cfg.paths["input_csv"]), low_memory=False)
+    input_path = _resolve(cfg.paths["input_csv"])
+    print(f"[comment_dedup] Loading comments from {input_path}...")
+    df = pd.read_csv(input_path, low_memory=False)
+    print(f"[comment_dedup] Loaded {len(df):,} comments.")
     required = [
         cfg.columns["comment_id"],
         cfg.columns["ticket_id"],
@@ -56,6 +60,7 @@ def load_comments(cfg: CommentDedupConfig) -> pd.DataFrame:
 def normalize_text_and_time(df: pd.DataFrame, cfg: CommentDedupConfig) -> pd.DataFrame:
     body_col = cfg.columns["body"]
     ts_col = cfg.columns["timestamp"]
+    print("[comment_dedup] Cleaning text and normalizing timestamps...")
     df = df.copy()
     df[body_col] = (
         df[body_col]
@@ -88,8 +93,10 @@ def load_model(cfg: CommentDedupConfig) -> Tuple[SentenceTransformer, str]:
     model = SentenceTransformer(cfg.model["name_or_path"])
     model.max_seq_length = cfg.model["max_seq_len"]
     model = model.to(device)
+    print(f"[comment_dedup] Loaded model on {device} (max_seq_len={cfg.model['max_seq_len']}).")
     if cfg.model.get("use_fp16", False) and device == "cuda":
         model = model.half()
+        print("[comment_dedup] Using FP16 for embeddings.")
     return model, device
 
 
@@ -97,6 +104,9 @@ def encode_bodies(
     df: pd.DataFrame, model: SentenceTransformer, device: str, cfg: CommentDedupConfig
 ) -> np.ndarray:
     body_col = cfg.columns["body"]
+    print(
+        f"[comment_dedup] Encoding {len(df):,} comments (batch_size={cfg.model['batch_size']}, device={device})..."
+    )
     embeddings = model.encode(
         df[body_col].tolist(),
         batch_size=cfg.model["batch_size"],
@@ -105,6 +115,7 @@ def encode_bodies(
         normalize_embeddings=cfg.model.get("normalize", True),
         device=device,
     )
+    print(f"[comment_dedup] Finished embedding. Shape={len(embeddings)}x{embeddings[0].shape[0] if len(embeddings) else 0}.")
     return np.asarray(embeddings, dtype="float32")
 
 
@@ -128,6 +139,64 @@ def _dedupe_single_ticket(
     if len(idx_array) <= 1:
         return idx_array, np.array([], dtype=int)
 
+    # For extremely large tickets, use sampling-based approach
+    MAX_COMMENTS_FOR_FULL_DEDUP = 10000
+
+    if len(idx_array) > MAX_COMMENTS_FOR_FULL_DEDUP:
+        print(f"[comment_dedup] WARNING: Ticket {ticket_id} has {len(idx_array):,} comments. Using sampling-based dedup.")
+        # For huge tickets, only compare each comment with a random sample
+        # This is faster but might miss some duplicates
+        import random
+
+        top_k_sample = min(50, len(idx_array))  # Sample up to 50 neighbors
+        local_embs = embeddings[idx_array]
+        d = local_embs.shape[1]
+        index = faiss.IndexFlatIP(d)
+        index.add(local_embs)
+
+        # Only search with reduced k to save time
+        distances, neighbors = index.search(local_embs, min(10, len(idx_array)))
+
+        threshold = cfg.faiss["threshold"]
+        body_col = cfg.columns["body"]
+        ts_col = cfg.columns["timestamp"]
+        ts = df.loc[idx_array, ts_col].to_numpy()
+        lengths = df.loc[idx_array, body_col].str.len().to_numpy()
+
+        to_remove = set()
+
+        # Process ALL comments (no sampling in the loop)
+        for i in range(len(idx_array)):
+            if i in to_remove:
+                continue
+            for rank in range(1, min(10, neighbors.shape[1])):
+                j = neighbors[i, rank]
+                if j in to_remove or distances[i, rank] < threshold:
+                    continue
+                if ts[i] == ts[j]:
+                    if lengths[i] >= lengths[j]:
+                        to_remove.add(j)
+                    else:
+                        to_remove.add(i)
+                        break
+                else:
+                    if ts[i] >= ts[j]:
+                        to_remove.add(j)
+                    else:
+                        to_remove.add(i)
+                        break
+
+        if not to_remove:
+            return idx_array, np.array([], dtype=int)
+
+        to_remove = np.array(sorted(to_remove), dtype=int)
+        mask = np.ones(len(idx_array), dtype=bool)
+        mask[to_remove] = False
+        kept = idx_array[mask]
+        removed = idx_array[to_remove]
+        print(f"[comment_dedup] Large ticket {ticket_id}: kept={len(kept)}, removed={len(removed)}")
+        return kept, removed
+
     top_k = cfg.faiss["top_k"]
     threshold = cfg.faiss["threshold"]
     body_col = cfg.columns["body"]
@@ -149,16 +218,18 @@ def _dedupe_single_ticket(
             continue
         for rank in range(1, top_k):
             j = neighbors[i, rank]
+            if j in to_remove:
+                continue
             if distances[i, rank] < threshold:
                 continue
-            if ts[i] != ts[j]:
-                if ts[i] >= ts[j]:
+            if ts[i] == ts[j]:
+                if lengths[i] >= lengths[j]:
                     to_remove.add(j)
                 else:
                     to_remove.add(i)
                     break
             else:
-                if lengths[i] >= lengths[j]:
+                if ts[i] >= ts[j]:
                     to_remove.add(j)
                 else:
                     to_remove.add(i)
@@ -180,6 +251,7 @@ def dedupe_comments(
 ) -> Tuple[np.ndarray, np.ndarray]:
     ticket_groups = build_ticket_groups(df, cfg)
     ticket_ids = list(ticket_groups.keys())
+    print(f"[comment_dedup] Built ticket groups for {len(ticket_ids):,} tickets.")
 
     n_jobs = cfg.parallel.get("n_jobs", 1)
     chunk_size = cfg.parallel.get("chunk_size", 1000)
@@ -188,7 +260,19 @@ def dedupe_comments(
         ticket_ids[i : i + chunk_size] for i in range(0, len(ticket_ids), chunk_size)
     ]
 
-    def process_chunk(chunk: List[int]) -> Tuple[List[np.ndarray], List[np.ndarray]]:
+    total_chunks = len(chunks)
+    print(
+        f"[comment_dedup] Starting per-ticket dedup with {n_jobs} threads, "
+        f"chunk_size={chunk_size} ({total_chunks} chunks)."
+    )
+
+    def process_chunk(
+        chunk_idx: int, chunk: List[int]
+    ) -> Tuple[List[np.ndarray], List[np.ndarray]]:
+        print(
+            f"[comment_dedup] Chunk {chunk_idx + 1}/{total_chunks} starting "
+            f"({len(chunk)} tickets)..."
+        )
         kept_arrays: List[np.ndarray] = []
         removed_arrays: List[np.ndarray] = []
         for t_id in chunk:
@@ -199,10 +283,15 @@ def dedupe_comments(
                 kept_arrays.append(keep)
             if remove.size:
                 removed_arrays.append(remove)
+        print(
+            f"[comment_dedup] Chunk {chunk_idx + 1}/{total_chunks} done. "
+            f"kept={sum(len(k) for k in kept_arrays)}, "
+            f"removed={sum(len(r) for r in removed_arrays)}"
+        )
         return kept_arrays, removed_arrays
 
     results = Parallel(n_jobs=n_jobs, backend="threading")(
-        delayed(process_chunk)(chunk) for chunk in chunks
+        delayed(process_chunk)(idx, chunk) for idx, chunk in enumerate(chunks)
     )
 
     kept_indices: List[np.ndarray] = []
@@ -212,14 +301,22 @@ def dedupe_comments(
         kept_indices.extend(kept_arrs)
         removed_indices.extend(removed_arrs)
 
+
+    print(f"[comment_dedup] Aggregating results across {total_chunks} chunks...")
+
     kept = np.concatenate(kept_indices) if kept_indices else np.array([], dtype=int)
     removed = (
         np.concatenate(removed_indices) if removed_indices else np.array([], dtype=int)
     )
 
-    removed_set = set(removed.tolist())
-    kept = np.array([idx for idx in kept if idx not in removed_set], dtype=int)
+    # Ensure no index is both kept and removed (edge case handling)
+    # Use numpy setdiff1d which is much faster than Python list comprehension
+    if len(removed) > 0 and len(kept) > 0:
+        kept = np.setdiff1d(kept, removed, assume_unique=False)
 
+    print(
+        f"[comment_dedup] Dedup complete. kept={len(kept):,}, removed={len(removed):,}."
+    )
     return kept, removed
 
 
@@ -249,5 +346,15 @@ def run(cfg: CommentDedupConfig) -> None:
     df = normalize_text_and_time(df, cfg)
     model, device = load_model(cfg)
     embeddings = encode_bodies(df, model, device, cfg)
+
+    # Let FAISS use multiple CPU threads where applicable
+    if cfg.parallel.get("n_jobs"):
+        try:
+            faiss_threads = min(cfg.parallel["n_jobs"], os.cpu_count() or 1)
+            faiss.omp_set_num_threads(faiss_threads)
+            print(f"[comment_dedup] FAISS threads set to {faiss_threads}.")
+        except Exception as exc:
+            print(f"[comment_dedup] Could not set FAISS threads: {exc}")
+
     kept, removed = dedupe_comments(df, embeddings, cfg)
     save_outputs(df, kept, removed, cfg)
