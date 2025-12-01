@@ -1,13 +1,19 @@
-run_name: "tickets_embedding_v1"
+run_name: "ticket_embeddings_v1"
+
 paths:
-  input_csv: "results/tickets_full_narratives.csv"
-  embeddings_npy: "results/ticket_embeddings.npy"
-  metadata_json: "results/ticket_metadata.json"
+  input_csv: "results/narratives/tickets_full_narratives2.csv"
+  embeddings_npy: "results/embeddings/ticket_embeddings.npy"
+  records_metadata_csv: "results/embeddings/ticket_records_metadata.csv"
+  run_metadata_json: "results/embeddings/ticket_embedding_run.json"
+
 model:
   name_or_path: "models/bge-m3"
-  batch_size: 64
+  batch_size: 32
   max_seq_len: 512
   normalize_embeddings: true
+
 seed: 42
+
 logging:
   level: "INFO"
+
