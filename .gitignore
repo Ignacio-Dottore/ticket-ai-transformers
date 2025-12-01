@@ -24,6 +24,7 @@ venv/
 # ===============================
 data/
 results/
+logs/*
 .ipynb_checkpoints/
 *.csv
 *.xlsx
@@ -35,6 +36,13 @@ results/
 *.xz
 *.parquet
 *.h5
+
+# ===============================
+# Model files (too large for git)
+# ===============================
+models/
+*.npy
+*.checkpoint.npy
 # ===============================
 # System / IDE files
 # ===============================
