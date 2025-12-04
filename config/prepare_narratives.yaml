@@ -1,7 +1,7 @@
 paths:
   tickets_deduped: "results/dedup/tickets_clean_deduped.csv"
   comments_deduped: "results/dedup/comments_clean_deduped.csv"
-  output_narratives: "results/tickets_full_narratives2.csv"
-  output_hybrid: "results/tickets_hybrid_final2.csv"
-  output_comments_for_embeddings: "results/tickets_comments_clean_for_embeddings2.csv"
+  output_narratives: "results/narratives/tickets_narratives.csv"
+  output_hybrid: "results/tickets_hybrid_final.csv"
+  output_comments_for_embeddings: "results/narratives/comments_narrative.csv"
 
