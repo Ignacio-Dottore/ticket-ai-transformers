@@ -1,0 +1,19 @@
+paths:
+  raw_pdf_dir: "data/raw_pdfs"          # folder with the 293 PDFs (screenshots)
+  output_chunks_csv: "data/processed/docs_chunks.csv"
+  output_records_metadata_csv: "data/processed/docs_records_metadata.csv"
+  log_file: "logs/ocr_docs.log"
+
+ocr:
+  lang: "en"               # "es" or "en" or "en,es" depending on docs
+  use_gpu: false           # Use CPU (GPU stack disabled)
+  page_dpi: 300            # render resolution for PyMuPDF → image
+  max_pages_per_doc: null  # e.g. 50 to cap processing while testing
+
+chunking:
+  target_char_len: 450     # ideal chunk size in characters
+  overlap: 100             # overlap between consecutive chunks
+  min_char_len: 100        # drop very tiny chunks
+
+filters:
+  min_ocr_text_len: 30     # pages with less text than this are skipped
