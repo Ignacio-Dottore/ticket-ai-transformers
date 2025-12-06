@@ -1,0 +1,76 @@
+paths:
+  input_csv: "data/processed/docs_chunks.csv"
+  output_clean_csv: "results/documentation_clean.csv"
+
+cleaning:
+
+  # --- REMOVE NOISE PATTERNS ---
+  remove_patterns:
+    # XWiki navigation / breadcrumbs
+    - "/xwiki/bin/view[^\\s]*"
+    - "\\([^)]+xwiki[^)]*\\)"
+    - "^/\\s*03.*"
+    - "^03\\.[0-9].*"
+
+    # UI noise
+    - "Dashboard"
+    - "Build History"
+    - "Manage Jenkins"
+    - "Manage Roles"
+    - "Assign Roles"
+    - "Nodes"
+    - "Open Blue Ocean"
+    - "People"
+    - "^Users$"
+    - "^User list$"
+    - "NewView"
+    - "New Item"
+    - "Role mapping"
+    - "Credentials"
+    - "QSearch"
+    - "History$"
+
+    # Metadata
+    - "Creado por"
+    - "Última modificaci[oó]n"
+    - "No hay comentarios"
+    - "Etiquetas:"
+    - "Version: [0-9\\.]+"
+    - "Last commit"
+    - "Commit"
+    - "Updated .* ago"
+
+    # ANSI escape codes
+    - "\\[[0-9]{1,3}m"
+    - "0;[0-9]{1,3}m"
+    - "031m"
+    - "032mok"
+    - "\\[0m"
+
+    # Timing logs
+    - "[0-9]+ms"
+    - "[0-9]+min"
+    - "timeout=[0-9]+"
+
+    # URL noise
+    - "https?://[^\\s]+"
+    - "jenkins"
+    - "dev-gitlab\\.go-aigua\\.com"
+
+  # --- REMOVE LINES THAT ARE ONLY NOISE ---
+  remove_if_standalone:
+    - "^[0-9]+$"
+    - "^[-_•·]+$"
+    - "^Page [0-9]+$"
+    - "^Attachments.*$"
+
+  # --- NORMALIZATION ---
+  normalize_whitespace: true
+  min_char_length: 40
+
+  # --- ANONYMIZATION ---
+  anonymize:
+    names: true
+    emails: true
+    usernames: true
+    phone_numbers: true
