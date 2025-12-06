@@ -7,7 +7,7 @@ paths:
 ocr:
   lang: "en"               # "es" or "en" or "en,es" depending on docs
   use_gpu: false           # Use CPU (GPU stack disabled)
-  page_dpi: 300            # render resolution for PyMuPDF → image
+  page_dpi: 250            # render resolution for PyMuPDF → image
   max_pages_per_doc: null  # e.g. 50 to cap processing while testing
 
 chunking:
