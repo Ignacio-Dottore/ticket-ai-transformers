@@ -324,27 +324,13 @@ RE_HEX_LIKE = re.compile(r"^[0-9a-f]{8,}$")
 RE_PUNCT_USERNAME = re.compile(r"^[._-]{3,}$")
 RE_DOMAIN_TLD = re.compile(rf"\.(?:{'|'.join(USERNAME_DOMAIN_TLDS)})(?:$|[^a-z])")
 
-def canonicalize_project_name(name: str) -> str:
-    """Normalize project/client names so variants like goaigua/go-aigua collapse."""
-    if not isinstance(name, str):
-        return ""
-    lower = name.strip().lower()
-    canonical = re.sub(r"[^a-z0-9]+", "", lower)
-    return canonical or lower
-
 PROJECT_KEYWORDS = {
-    # Company / client brands
-    "idrica", "globalomnium", "aqlara",
-    "aguasdevalencia", "valenciasmart", "goaigua", "go-aigua",
-    "gohub", "go-hub",
-    # Projects / customers
-    "emaya", "emacsa", "sacmex", "emivasa", "emimet", "brabantwater",
+    "idrica", "globalomnium", "goaigua", "gohub", "go-hub", "go-aigua",
+    "emaya", "emacsa", "sacmex", "emivasa", "emimet", "brabant",
     "apavital", "hotsprings", "dohawest", "qatar", "merida", "belforest",
-    "aiguesdetort", "bw", "onaigua", "gaquality", "goaigua_data",
-    "eps", "sapal", "chino", "gwinnet", "pn5g", "taigua", "aljarafesa",
-    "workorders", "toronto",
+    "aiguesdetort", "bw", "onaigua", "gaquality", "goaigua_data","aguasdevalencia",
+    "eps", "sapal", "chino", "gwinnet", "pn5g", "taigua", "aljarafesa", "workorders", "toronto"
 }
-PROJECT_KEYWORDS_CANON = {canonicalize_project_name(k) for k in PROJECT_KEYWORDS}
 PROJECT_INFRA_HINTS = {"swarm", "vm", "dbvm", "mysql", "pgsql", "ftp", "nifi"}
 
 
@@ -399,28 +385,24 @@ def should_skip_username_candidate(username: str) -> bool:
     return False
 
 
-def detect_project_candidate(username: str) -> str:
-    """Heuristic: detect project/client/host strings; return canonical name if matched."""
+def detect_project_candidate(username: str) -> bool:
+    """Heuristic: detect project/client/host strings that should be anonymized but not as USER."""
     if not isinstance(username, str):
-        return ""
-    uname = username.strip()
+        return False
+    uname = username.strip().strip("._-").lower()
     if not uname:
-        return ""
+        return False
 
-    canonical = canonicalize_project_name(uname)
-    if not canonical:
-        return ""
+    if any(kw in uname for kw in PROJECT_KEYWORDS):
+        return True
 
-    if canonical in PROJECT_KEYWORDS_CANON:
-        return canonical
+    if any(hint in uname for hint in PROJECT_INFRA_HINTS):
+        return True
 
-    if any(hint in canonical for hint in PROJECT_INFRA_HINTS):
-        return canonical
+    if RE_DOMAIN_TLD.search(uname):
+        return True
 
-    if RE_DOMAIN_TLD.search(uname.lower()):
-        return canonical
-
-    return ""
+    return False
 
 
 def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStats) -> str:
@@ -440,10 +422,9 @@ def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStat
     def replace_jira_mention(m):
         username = m.group(1)
 
-        project = detect_project_candidate(username)
-        if project:
+        if detect_project_candidate(username):
             stats.record("PROJECT")
-            return mapper.get_token(project, "PROJECT")
+            return mapper.get_token(username, "PROJECT")
 
         if should_skip_username_candidate(username):
             return m.group(0)
@@ -456,10 +437,9 @@ def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStat
     def replace_url_username(m):
         username = m.group(1)
 
-        project = detect_project_candidate(username)
-        if project:
+        if detect_project_candidate(username):
             stats.record("PROJECT")
-            return mapper.get_token(project, "PROJECT")
+            return mapper.get_token(username, "PROJECT")
 
         if should_skip_username_candidate(username):
             return m.group(0)
@@ -480,10 +460,9 @@ def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStat
         raw_username = m.group(1)
         username = raw_username.lower()
 
-        project = detect_project_candidate(raw_username)
-        if project:
+        if detect_project_candidate(raw_username):
             stats.record("PROJECT")
-            return "@" + mapper.get_token(project, "PROJECT")
+            return "@" + mapper.get_token(raw_username, "PROJECT")
 
         if should_skip_username_candidate(raw_username):
             return m.group(0)
