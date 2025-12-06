@@ -164,6 +164,9 @@ def create_ocr_engine(cfg: OCRConfig) -> PaddleOCR:
 
   ocr = PaddleOCR(
     lang=cfg.lang,
+    use_gpu=cfg.use_gpu,
+    use_angle_cls=False,
+    show_log=False,
   )
   return ocr
 

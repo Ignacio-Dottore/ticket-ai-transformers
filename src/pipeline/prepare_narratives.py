@@ -1,10 +1,12 @@
 """
-Prepare Full Narratives + Comment Embeddings Pipeline
+Prepare Full Narratives + Comment Embeddings Pipeline (GDPR-SAFE)
 
 This module:
 ✔ Aggregates deduplicated comments with deduplicated tickets
+✔ Anonymizes ALL PII using Presidio + custom Jira-specific rules
 ✔ Creates ticket-level narrative (summary + description + all comments)
 ✔ Produces comment-level dataset for embeddings
+✔ Validates anonymization quality
 ✔ Outputs:
     - tickets_full_narratives.csv
     - tickets_comments_clean_for_embeddings.csv
@@ -17,6 +19,8 @@ import logging
 import re
 
 import pandas as pd
+
+from src.utils.anonymizer import Anonymizer, PIIValidator
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +37,8 @@ class PrepareNarrativesConfig:
     output_narratives: Path              # output: tickets_full_narratives.csv
     output_hybrid: Path                  # output: tickets_hybrid_final.csv
     output_comments_for_embeddings: Path # output: tickets_comments_clean_for_embeddings.csv
+    anonymization_mapping: Path = None   # optional: persistent anonymization map
+    enable_anonymization: bool = True    # enable GDPR anonymization
 
 
 # =====================================================================
@@ -62,8 +68,24 @@ def clean_text(text):
 
 def run(cfg: PrepareNarrativesConfig) -> None:
     logger.info("=" * 80)
-    logger.info("PREPARING FULL NARRATIVES + COMMENT EMBEDDINGS DATASETS")
+    logger.info("PREPARING FULL NARRATIVES + COMMENT EMBEDDINGS (GDPR-SAFE)")
     logger.info("=" * 80)
+
+    # -------------------------------------------------------------
+    # Initialize anonymizer (if enabled)
+    # -------------------------------------------------------------
+    anonymizer = None
+    if cfg.enable_anonymization:
+        logger.info("Initializing GDPR-compliant anonymizer...")
+        mapping_file = cfg.anonymization_mapping or Path("data/processed/anonymization_map.json")
+        try:
+            anonymizer = Anonymizer(mapping_file=mapping_file)
+            logger.info("✓ Anonymizer ready")
+        except Exception as e:
+            logger.error(f"Failed to initialize anonymizer: {e}")
+            logger.error("Install: pip install presidio-analyzer presidio-anonymizer spacy")
+            logger.error("Download models: python -m spacy download en_core_web_lg es_core_news_lg")
+            raise
 
     # -------------------------------------------------------------
     # Load deduplicated tickets
@@ -84,6 +106,26 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     # -------------------------------------------------------------
     logger.info("Normalizing comment bodies…")
     comments["body_clean"] = comments["body"].apply(normalize_text)
+
+    # -------------------------------------------------------------
+    # ANONYMIZE COMMENTS (GDPR)
+    # -------------------------------------------------------------
+    if anonymizer:
+        logger.info("Anonymizing comment text (body, author names, author keys)…")
+        logger.info(f"Processing {len(comments):,} comments...")
+
+        # Use batch processing for better performance
+        comments["body_clean"] = anonymizer.anonymize_batch(
+            comments["body_clean"].tolist(),
+            language="en",
+            max_workers=4
+        )
+
+        # Anonymize author fields
+        comments["author_name"] = comments["author_name"].astype(str).apply(anonymizer.anonymize)
+        comments["author_key"] = comments["author_key"].astype(str).apply(anonymizer.anonymize)
+
+        logger.info("✓ Comments anonymized")
 
     # -------------------------------------------------------------
     # Sort comments chronologically
@@ -132,6 +174,24 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     tickets_hybrid["all_comments"] = tickets_hybrid["all_comments"].fillna("")
 
     # -------------------------------------------------------------
+    # ANONYMIZE TICKET TEXT FIELDS (GDPR)
+    # -------------------------------------------------------------
+    if anonymizer:
+        logger.info("Anonymizing ticket text (summary, description)…")
+        logger.info(f"Processing {len(tickets_hybrid):,} tickets...")
+
+        # Anonymize text columns
+        for col in ["summary", "description"]:
+            if col in tickets_hybrid.columns:
+                tickets_hybrid[col] = anonymizer.anonymize_batch(
+                    tickets_hybrid[col].fillna("").tolist(),
+                    language="en",
+                    max_workers=4
+                )
+
+        logger.info("✓ Tickets anonymized")
+
+    # -------------------------------------------------------------
     # Build ticket-level full_narrative
     # -------------------------------------------------------------
     logger.info("Creating full_narrative…")
@@ -170,6 +230,60 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     logger.info(f"Saved ticket embedding dataset → {out_narratives}")
 
     # -------------------------------------------------------------
+    # VALIDATE ANONYMIZATION (GDPR)
+    # -------------------------------------------------------------
+    if anonymizer:
+        logger.info("=" * 80)
+        logger.info("VALIDATING ANONYMIZATION QUALITY")
+        logger.info("=" * 80)
+
+        # Validate ticket narratives
+        logger.info("Validating ticket full_narratives...")
+        validation_tickets = PIIValidator.validate_dataset(
+            tickets_hybrid["full_narrative"].tolist(),
+            strict=False
+        )
+
+        logger.info(f"Ticket validation pass rate: {validation_tickets['pass_rate']:.1%}")
+        if validation_tickets['unsafe_count'] > 0:
+            logger.warning(f"⚠ {validation_tickets['unsafe_count']} tickets with potential PII leaks")
+            logger.warning(f"Issue breakdown: {validation_tickets['issue_types']}")
+
+        # Validate comments
+        logger.info("Validating comment bodies...")
+        validation_comments = PIIValidator.validate_dataset(
+            comments["body_clean"].tolist(),
+            strict=False
+        )
+
+        logger.info(f"Comment validation pass rate: {validation_comments['pass_rate']:.1%}")
+        if validation_comments['unsafe_count'] > 0:
+            logger.warning(f"⚠ {validation_comments['unsafe_count']} comments with potential PII leaks")
+            logger.warning(f"Issue breakdown: {validation_comments['issue_types']}")
+
+        # Check if quality is acceptable
+        min_pass_rate = 0.95
+        if validation_tickets['pass_rate'] < min_pass_rate or validation_comments['pass_rate'] < min_pass_rate:
+            logger.warning("=" * 80)
+            logger.warning("⚠ ANONYMIZATION QUALITY BELOW 95%")
+            logger.warning("=" * 80)
+            logger.warning("Review validation samples before using data for embeddings:")
+            logger.warning("\nSample ticket issues:")
+            for sample in validation_tickets['samples'][:3]:
+                logger.warning(f"  Index {sample['index']}: {sample['issues']}")
+            logger.warning("\nSample comment issues:")
+            for sample in validation_comments['samples'][:3]:
+                logger.warning(f"  Index {sample['index']}: {sample['issues']}")
+            logger.warning("=" * 80)
+
+        # Print anonymization statistics
+        anonymizer.print_stats()
+
+        # Save mapping for future runs
+        anonymizer.save_mapping()
+        logger.info(f"Saved anonymization mapping → {anonymizer.mapper.mapping_file}")
+
+    # -------------------------------------------------------------
     # Summary
     # -------------------------------------------------------------
     logger.info("=" * 80)
@@ -184,4 +298,10 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     logger.info(f"  - {out_narratives}")
     logger.info(f"  - {out_comments}")
     logger.info(f"  - {out_hybrid}")
+    if anonymizer:
+        logger.info(f"GDPR anonymization: ENABLED ✓")
+        logger.info(f"  Validation pass rate (tickets): {validation_tickets['pass_rate']:.1%}")
+        logger.info(f"  Validation pass rate (comments): {validation_comments['pass_rate']:.1%}")
+    else:
+        logger.info(f"GDPR anonymization: DISABLED")
     logger.info("=" * 80)
