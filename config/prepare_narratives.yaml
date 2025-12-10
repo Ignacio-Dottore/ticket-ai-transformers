@@ -3,5 +3,5 @@ paths:
   comments_deduped: "results/dedup/comments_clean_deduped.csv"
   output_narratives: "results/narratives/tickets_narratives.csv"
   output_hybrid: "results/tickets_hybrid_final.csv"
-  output_comments_for_embeddings: "results/narratives/comments_narrative.csv"
+  output_comments_for_embeddings: "results/narratives/comments_narratives.csv"
 
