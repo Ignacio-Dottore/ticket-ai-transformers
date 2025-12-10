@@ -1,5 +1,5 @@
 """
-Prepare Full Narratives + Comment Embeddings Pipeline (GDPR-SAFE)
+Prepare Full Narratives + Comment Embeddings Pipeline
 
 This module:
 ✔ Aggregates deduplicated comments with deduplicated tickets
@@ -38,7 +38,7 @@ class PrepareNarrativesConfig:
     output_hybrid: Path                  # output: tickets_hybrid_final.csv
     output_comments_for_embeddings: Path # output: tickets_comments_clean_for_embeddings.csv
     anonymization_mapping: Path = None   # optional: persistent anonymization map
-    enable_anonymization: bool = True    # enable GDPR anonymization
+    enable_anonymization: bool = True    # enable anonymization
 
 
 # =====================================================================
@@ -68,7 +68,7 @@ def clean_text(text):
 
 def run(cfg: PrepareNarrativesConfig) -> None:
     logger.info("=" * 80)
-    logger.info("PREPARING FULL NARRATIVES + COMMENT EMBEDDINGS (GDPR-SAFE)")
+    logger.info("PREPARING FULL NARRATIVES + COMMENT EMBEDDINGS")
     logger.info("=" * 80)
 
     # -------------------------------------------------------------
@@ -76,7 +76,7 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     # -------------------------------------------------------------
     anonymizer = None
     if cfg.enable_anonymization:
-        logger.info("Initializing GDPR-compliant anonymizer...")
+        logger.info("Initializing anonymizer...")
         mapping_file = cfg.anonymization_mapping or Path("data/processed/anonymization_map.json")
         try:
             anonymizer = Anonymizer(mapping_file=mapping_file)
@@ -108,7 +108,7 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     comments["body_clean"] = comments["body"].apply(normalize_text)
 
     # -------------------------------------------------------------
-    # ANONYMIZE COMMENTS (GDPR)
+    # ANONYMIZE COMMENTS
     # -------------------------------------------------------------
     if anonymizer:
         logger.info("Anonymizing comment text (body, author names, author keys)…")
@@ -174,7 +174,7 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     tickets_hybrid["all_comments"] = tickets_hybrid["all_comments"].fillna("")
 
     # -------------------------------------------------------------
-    # ANONYMIZE TICKET TEXT FIELDS (GDPR)
+    # ANONYMIZE TICKET TEXT FIELDS 
     # -------------------------------------------------------------
     if anonymizer:
         logger.info("Anonymizing ticket text (summary, description)…")
@@ -230,7 +230,7 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     logger.info(f"Saved ticket embedding dataset → {out_narratives}")
 
     # -------------------------------------------------------------
-    # VALIDATE ANONYMIZATION (GDPR)
+    # VALIDATE ANONYMIZATION
     # -------------------------------------------------------------
     if anonymizer:
         logger.info("=" * 80)
@@ -299,9 +299,9 @@ def run(cfg: PrepareNarrativesConfig) -> None:
     logger.info(f"  - {out_comments}")
     logger.info(f"  - {out_hybrid}")
     if anonymizer:
-        logger.info(f"GDPR anonymization: ENABLED ✓")
+        logger.info(f"Anonymization: ENABLED ✓")
         logger.info(f"  Validation pass rate (tickets): {validation_tickets['pass_rate']:.1%}")
         logger.info(f"  Validation pass rate (comments): {validation_comments['pass_rate']:.1%}")
     else:
-        logger.info(f"GDPR anonymization: DISABLED")
+        logger.info(f"Anonymization: DISABLED")
     logger.info("=" * 80)
