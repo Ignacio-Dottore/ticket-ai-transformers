@@ -1,7 +1,7 @@
 run_name: "comment_embeddings_v1"
 
 paths:
-  input_csv: "results/narratives/comment_narratives.csv"
+  input_csv: "results/narratives/comments_narratives.csv"
   embeddings_npy: "results/embeddings/comment_embeddings.npy"
   records_metadata_csv: "results/embeddings/comment_records_metadata.csv"
   run_metadata_json: "results/embeddings/comment_embedding_run.json"
