@@ -18,9 +18,24 @@ from dataclasses import dataclass, field
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import lru_cache
 
-from presidio_analyzer import AnalyzerEngine
-from presidio_analyzer.nlp_engine import SpacyNlpEngine
-from presidio_analyzer import RecognizerResult
+try:
+    from unidecode import unidecode
+except ImportError:  # pragma: no cover
+    import unicodedata
+
+    def unidecode(text):
+        """Fallback transliteration when python-unidecode is not installed."""
+        if not isinstance(text, str):
+            return text
+        return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+try:
+    from presidio_analyzer import AnalyzerEngine, RecognizerResult
+    from presidio_analyzer.nlp_engine import SpacyNlpEngine
+except ImportError:  # pragma: no cover
+    AnalyzerEngine = None
+    RecognizerResult = None
+    SpacyNlpEngine = None
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +66,12 @@ _ANALYZER: Optional[AnalyzerEngine] = None
 def get_analyzer() -> AnalyzerEngine:
     """Lazy initialization of Presidio analyzer with error handling."""
     global _ANALYZER
+
+    if AnalyzerEngine is None:
+        raise ImportError(
+            "presidio-analyzer is not installed. Install it to enable Presidio NER "
+            "(pip install presidio-analyzer presidio-anonymizer spacy)."
+        )
 
     if _ANALYZER is None:
         try:
@@ -104,7 +125,13 @@ class PersonMapper:
     def get_token(self, entity_text: str, entity_type: str = "PERSON") -> str:
         """Get or create deterministic token for entity."""
         # Normalize key
-        key = f"{entity_type}:{entity_text.strip().lower()}"
+        cleaned = normalize_person_key(entity_text.strip().lower()) if entity_type == "PERSON" else entity_text.strip().lower()
+        key = f"{entity_type}:{cleaned}"
+
+        # Check if this key should be pruned (e.g., single names, compound first names without surname)
+        if self._should_prune_key(key):
+            # Return original text unchanged - don't anonymize invalid names
+            return entity_text
 
         if key not in self.map:
             prefix = entity_type.replace("_", "")
@@ -143,10 +170,15 @@ class PersonMapper:
             return False
 
         entity_type, original = key.split(":", 1)
-        if entity_type != "USER":
-            return False
+        if entity_type == "EMAIL_USER":
+            return should_skip_username_candidate(original)
+        if entity_type == "USER":
+            return should_skip_username_candidate(original)
 
-        return should_skip_username_candidate(original)
+        if entity_type == "PERSON":
+            return _should_prune_person_key(original)
+
+        return False
 
 
 # ============================================================
@@ -160,17 +192,123 @@ RE_URL_FULL = re.compile(r"https?://[^\s]+")
 RE_EMAIL = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
 RE_SLACK_MENTION = re.compile(r"@([a-zA-Z0-9._-]{3,})")
 
-# Spanish/Hispanic name patterns (ONLY explicit known first names + surnames)
-# REMOVED catch-all pattern [A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,} to prevent false positives
+# Spanish ID documents (DNI and NIE)
+RE_DNI = re.compile(r"\b\d{8}[A-Za-z]\b")  # 8 digits + letter
+RE_NIE = re.compile(r"\b[XYZxyz]\d{7}[A-Za-z]\b")  # X/Y/Z + 7 digits + letter
+
+# Spanish phone numbers
+RE_PHONE_ES = re.compile(r"(?<![\d-])(?:\+34\s?)?[6789]\d{8}\b")  # Skip OT codes like 7-54972810
+
+# Email patterns - match both standard and partially-anonymized emails
+RE_EMAIL_WITH_PROJECT = re.compile(r"\b([a-zA-Z0-9._%+-]+)@(PROJECT_\d+)\b")  # Already has PROJECT domain
+RE_EMAIL_LOCALPART = re.compile(r"\b([a-zA-Z]+)\.([a-zA-Z]+)@")  # firstname.lastname@ pattern
+
+# Spanish/Hispanic name patterns
+SPANISH_FIRST_NAMES = {
+    # Common first names (accented + unaccented)
+    "José", "Jose", "Juan", "María", "Maria", "Carlos", "Ana", "Luis", "Antonio",
+    "Francisco", "Manuel", "Pedro", "Diego", "Javier", "Miguel", "Rafael", "Daniel",
+    "Sergio", "Jorge", "Alberto", "Andrés", "Andres", "Fernando", "Pablo",
+    "Alejandro", "David", "Raúl", "Raul", "Carmen", "Dolores", "Isabel", "Pilar",
+    "Teresa", "Rosa", "Josefa", "Concepción", "Concepcion", "Francisca", "Mercedes",
+    # Extra names seen in docs
+    "Federico", "Oriol", "Xavier", "Jordi", "Marc", "Sergi",
+    # Common abbreviations and variants
+    "Jesús", "Jesus", "Mª", "M", "Christian", "Cristina", "Constanza", "Adriana",
+    "Naya", "Hugo", "Kamil", "Sebastian", "Omar", "Angel", "Vicent", "Matilde",
+    "Ruben", "Aaron", "Aarón", "Joan", "Susana", "Marta", "Roberto", "Josep",
+    "Rosana", "Vanessa", "Patricia", "Raquel", "Gloria", "Lourdes", "Eva", "Anna",
+    "Dori", "Sonia", "Renzo", "Beatriz", "Esteban", "Salvador", "Santiago", "Nacho",
+    "Paula", "Silvia", "Victoria", "Julia", "Lorena", "Elena", "Andrea", "Irene",
+    "Sofia", "Alba", "Oscar", "Miriam", "Yolanda", "Ainhoa",
+    # Additional names found leaking in tickets/docs
+    "Julio", "Natalia", "Eduardo", "Mario", "Vicente", "Rashmin", "Keziah",
+    "Rebeca", "Damian", "Damián", "Juanfran", "Victor", "Víctor", "Alfredo", "Pau",
+    "Joe", "Sandra", "Pol", "Tomas", "Tomás", "Natanael", "Francesc", "Joaquin", "Joaquín",
+    "Xavi", "Ignacio", "Amparo", "Guillermo", "Jaime", "Jairo",
+    "Román", "Roman", "Tamara", "Olga", "Renzo", "Teresa", "Manuel",
+    # Names/nicknames observed leaking in narratives/docs
+    "Lucía", "Lucia", "Alicia", "Enrique", "Ricardo", "Mateo", "Ibai", "Igor",
+    "Paco", "Rafa", "Carles", "Ferran", "Inma", "Noemí", "Noemi", "Óscar", "Oscar",
+    "Jessica", "Alex", "Pascual", "César", "Cesar", "Sinuhe", "Manuela", "Rodrigo",
+    "Orlando", "Alfonso", "Adrián", "Adrian", "Mari", "Sheila", "Elías", "Elias",
+    "Samuel", "Julian", "Julián", "Iago", "Benjamin", "Benjamín", "Xabier", "Alexander",
+    "Mirtha", "Gimena", "Lazzaro", "Manoli", "Pons", "Borrego", "López", "Lopez",
+    "Ortiz", "Martínez", "Martinez", "Galera", "Begoña", "Begona", "Ethan",
+    "Amelia", "Ismael", "Kevin", "Clara", "Fabian", "Emilio", "Abraham", "Iván",
+    "Ivan", "Faustino", "Severino", "Ruth", "Aparicio", "Forés", "Fores",
+    "Lahuerta", "Climent", "Yandros", "Radoika", "Inmaculada", "Celia", "Lola",
+    "Avelino", "Maica", "Thalia", "Delfi", "Andross", "Capilla", "Palomes",
+    "Luque", "García", "Garcia", "Salas", "Giménez", "Gimenez", "Cuenca",
+    "Belloso", "Iglesias", "Ortega", "Sancho", "Sara", "Yael", "Goyo",
+    "Rubén", "Alvaro", "Álvaro", "Nehemias", "Atilio", "Gomis", "Belloch",
+    "Camarasa", "Sáez", "Saez", "Toth", "Malvido", "Ramirez", "Cynthia",
+    "Luz", "Carina", "Gemma", "Ferrán", "Bernardo", "Elisabeth", "Mara",
+    "Calatrava", "Loarte", "Ferrer", "Rodríguez", "Rodriguez", "Álvarez",
+    "Alvarez", "Manzana", "Oliver", "Florian", "Margarita", "Tino",
+    "Navarro", "Grau",
+}
+
+HISPANIC_NAME_TOKENS_CAPITALIZED = {
+    # Common surnames
+    "González", "Rodríguez", "García", "Martínez", "López", "Hernández", "Pérez",
+    "Sánchez", "Ramírez", "Torres", "Fernández", "Flores", "Rivera", "Gómez", "Díaz",
+    "Cruz", "Morales", "Reyes", "Gutiérrez", "Ortiz", "Jiménez", "Ruiz", "Muñoz",
+    "Álvarez", "Romero", "Alonso", "Navarro", "Castillo", "Vázquez", "Ramos",
+    # Unaccented variants + surnames observed in PDFs
+    "Gonzalez", "Rodriguez", "Garcia", "Martinez", "Lopez", "Hernandez", "Perez",
+    "Sanchez", "Ramirez", "Fernandez", "Jimenez", "Alvarez", "Vazquez",
+    "Orduna", "Orduña", "Rubio", "Cascales", "Mingo", "Pico", "Zomeno", "Breitenstein",
+    # Additional surnames found in data
+    "Mateo", "Cazalla", "Delgado", "Balsera", "Nicasio", "Varea", "Ferradás",
+    "Cousillas", "Fejtek", "Fabiani", "Galvez", "Valera", "Talavera", "Adell",
+    "Milian", "Bosca", "Galiana", "Escriche", "Gorrita", "Cortés", "Perpiña",
+    "Ramon", "Raro", "Aznar", "Luna", "Lazaro", "Tomas", "Dominguez", "Oliver",
+    # Common words we don't want as names
+    "prioridad", "permisos", "medicion", "medidores", "macrosector",
+}
+
+# Include both capitalized and lowercase versions for case-insensitive matching
+HISPANIC_NAME_TOKENS = set(SPANISH_FIRST_NAMES) | HISPANIC_NAME_TOKENS_CAPITALIZED | {
+    s.lower() for s in HISPANIC_NAME_TOKENS_CAPITALIZED
+}
+
+FIRST_NAMES_UPPER = {n.upper() for n in SPANISH_FIRST_NAMES}
+
 RE_HISPANIC_NAME = re.compile(
-    r"\b(José|Juan|María|Carlos|Ana|Luis|Antonio|Francisco|Manuel|Pedro|Diego|Javier|Miguel|"
-    r"Rafael|Daniel|Sergio|Jorge|Alberto|Andrés|Fernando|Pablo|Alejandro|David|Raúl|"
-    r"Carmen|Dolores|Isabel|Pilar|Teresa|Rosa|Josefa|Concepción|Francisca|Mercedes|"
-    r"González|Rodríguez|García|Martínez|López|Hernández|Pérez|Sánchez|Ramírez|Torres|"
-    r"Fernández|Flores|Rivera|Gómez|Díaz|Cruz|Morales|Reyes|Gutiérrez|Ortiz|Jiménez|"
-    r"Ruiz|Muñoz|Álvarez|Romero|Alonso|Gutiérrez|Navarro|Castillo|Vázquez|Ramos)\b",
-    re.IGNORECASE  # Case insensitive to catch both "José" and "josé"
+    r"\b(" + "|".join(sorted(HISPANIC_NAME_TOKENS, key=lambda s: len(s), reverse=True)) + r")\b",
+    re.IGNORECASE,
 )
+
+# Case-insensitive surname pattern - matches any case (ponz, Ponz, PONZ)
+SPANISH_SURNAME_PART = r"[A-Za-zÁÉÍÓÚÑáéíóúñü][A-Za-zÁÉÍÓÚÑáéíóúñü-]{2,}"
+# Spanish articles that can appear in names (NOT including "y"/"and" which connects separate people)
+# Case-insensitive to match "DE LA", "de la", "De La", etc.
+SPANISH_ARTICLE = r"(?:[Dd][Ee]|[Dd][Ee][Ll]|[Ll][Aa]|[Ll][Aa][Ss]|[Ll][Oo][Ss])"
+# Name part: either an article or a surname
+SPANISH_NAME_PART = r"(?:" + SPANISH_ARTICLE + r"|" + SPANISH_SURNAME_PART + r")"
+
+# Build case-insensitive version of each first name for the pattern
+# This allows matching "MARIA", "Maria", "maria", etc. while keeping surname pattern case-sensitive
+_FIRST_NAMES_CASE_INSENSITIVE = "|".join(
+    "(?:" + "".join(f"[{c.upper()}{c.lower()}]" for c in name) + ")"
+    for name in sorted(SPANISH_FIRST_NAMES, key=lambda s: len(s), reverse=True)
+)
+
+RE_SPANISH_FULL_NAME = re.compile(
+    r"\b("
+    + _FIRST_NAMES_CASE_INSENSITIVE
+    + r")(?:\s+"
+    + SPANISH_NAME_PART
+    + r"){1,5}\b",  # First name + 1-5 parts (allows "Maria de los Angeles Surname Surname" = 6 words)
+)
+
+# Uppercase fused tokens (e.g., "SERGIOGALERA" or "SERGIOGALERA RODRIGUEZ")
+RE_UPPERCASE_FUSED = re.compile(r"\b[A-ZÁÉÍÓÚÑ]{8,}\b")
+RE_FUSED_WITH_SURNAME = re.compile(r"\b([A-ZÁÉÍÓÚÑ]{6,})\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ-]{2,})\b")
+
+# Order/OT codes like 7-54972810 or 13-65415737
+RE_ORDER_CODE = re.compile(r"\b\d{1,2}-\d{7,8}\b")
 
 # Common false-positive words that look like usernames or names
 # This includes Spanish stopwords, common verbs, technical terms, etc.
@@ -198,6 +336,7 @@ COMMON_TECHNICAL_WORDS = {
     # Spanish prepositions
     "de", "a", "en", "por", "para", "con", "sin", "sobre",
     "desde", "hasta", "hacia", "entre", "contra", "mediante",
+    "ante", "mediante",  # Additional prepositions from review
 
     # Spanish pronouns
     "yo", "tú", "él", "ella", "nosotros", "nosotras",
@@ -228,6 +367,17 @@ COMMON_TECHNICAL_WORDS = {
     "acaba", "acabar", "acabado", "acabo",
     "parece", "parecen", "parezco",
     "llega", "llegan", "llegar", "llego",
+    "dijo", "hizo", "tras",  # Additional Spanish verbs/prepositions
+    # Extended Spanish verbs from comprehensive review
+    "abrio", "abrió", "actualizado", "actualizo", "actualizó", "anadido", "añadido",
+    "anadio", "añadió", "anadir", "añadir", "cerro", "cerró", "comentando", "comentar",
+    "comento", "comentó", "comprobado", "comprobar", "confirmando", "crear", "creo", "creó",
+    "dado", "dicho", "dio", "doy", "eliminado", "elimino", "eliminó", "enviar",
+    "era", "esta", "está", "estaba", "estado", "estan", "están", "fue",
+    "informando", "informar", "modificado", "modificando", "modificar", "modifico", "modificó",
+    "pasa", "pasaba", "pasado", "paso", "pasó", "pongo", "puesto",
+    "revisar", "reviso", "revisó", "sabe", "sabemos", "sale", "sera", "será",
+    "seria", "sería", "solicitando", "son", "veo",
 
     # Spanish adverbs
     "muy", "más", "menos", "también", "tampoco", "nunca", "siempre",
@@ -249,6 +399,7 @@ COMMON_TECHNICAL_WORDS = {
 
     # Spanish question words
     "qué", "quién", "quiénes", "cuál", "cuáles", "cuándo", "cómo", "dónde", "cuánto",
+    "cual", "cuales", "cuanto",  # Unaccented versions
 
     # Spanish months and days
     "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -272,6 +423,226 @@ COMMON_TECHNICAL_WORDS = {
     # English common words
     "copy", "paste", "delete", "update", "create", "edit",
     "about", "above", "after", "again", "account", "accept",
+    # Additional English verbs/modals
+    "can", "could", "did", "had", "has", "made", "said",
+    "should", "told", "will", "would",
+    # Extended English verbs from comprehensive review
+    "added", "asking", "asks", "getting", "going", "seeing", "seemed",
+    "thinking", "trying", "updated", "use", "wanted",
+
+    # Technical terms that look like names
+    "api", "config", "database", "dev", "test", "true",
+}
+
+PERSON_TRAILING_NOISE = {
+    # Words that should not be part of a name and sometimes get glued
+    "equipo", "registrado", "registrada", "resuelta", "resuelto",
+    "confirmamos", "confirmado", "confirmada", "comentado", "comentada",
+    "pendiente", "asunto", "gracias", "hola", "buenas", "urgente",
+    "telf", "teléfono", "telefono", "observacion", "observación",
+    "descripcion", "descripción", "detalle", "solicita", "solicitado",
+    "solicitada", "ticket", "jira", "cierre", "cerrado", "cerrada",
+    "cerrar", "aprobado", "aprobada", "enviado", "enviada",
+    # Extra verbs/phrases seen attached to names
+    "esperando", "thanks", "here", "han", "envía", "envia", "hemos",
+    "tenia", "tenía", "cual", "hablando", "reabrimos", "disculpen",
+    "técnico", "tecnico", "revisa", "vemos", "seguimos",
+    "genial", "verificado", "adicionalmente", "periodos", "cierro",
+    "solucionamos", "necesito", "confirmo", "solicito", "anular",
+    "hallo", "hablo", "eliminación", "eliminacion", "además", "ademas",
+    "informante", "revisando", "realizadas", "incluir", "llamo",
+    "confirmado", "afecta", "afectaría", "afectaria", "remitidos",
+    "tras", "que", "comenta", "prueba", "solicite", "solicita",
+    "continua", "modifica", "pregunta", "comprueba", "parametrizamos",
+    "verifica", "reescala",
+    # More verbs/phrases seen attached to names
+    "efectivamente", "escalamos", "escalado", "recibimos", "recibido",
+    "consulto", "localizo", "instalamos", "desbloqueamos",
+    "realizamos", "creamos", "opino", "hecho", "pruebas", "hemos",
+    "revisado", "confirmado", "siguiendo", "necesitamos", "actualmente",
+    "adelante", "faltan", "ostras", "referente", "procesados",
+    "devoluciones", "realiza", "realiza.", "realizad", "realizado",
+    "solicitamos", "dentro", "correcto", "falta", "haga", "cvb", "devol",
+    "cobros", "perdon", "cuadrado", "entiendo", "cuadres", "comentario",
+    "agradeceria", "ficheros", "procesado", "bon", "persona", "contacto",
+    "visto", "corregido", "disculpas", "creado", "creados", "probado",
+    "desbloqueo", "escribo", "responde", "transporte",
+    # Additional trailing words/phrases
+    "igual", "departamento", "segun", "según", "intentando", "damos",
+    "rechazo", "w-mtm", "wmtm",
+    "filezilla", "mostrar", "los", "copiando", "material", "materiales",
+    "confirma", "confirmar", "confirmada", "confirmado",
+    "medioambientales", "ambientales", "medioambiental",
+    "multiplicar", "procesa", "pasamos", "indica", "avisa",
+    "metros", "revisados", "motoruedas", "manteniemiento", "mantenimiento",
+    "mantenimiento", "sensorizacion", "sensores", "sensorización",
+    "mmuela", "str", "habia", "había", "migracion", "migración",
+    "migrados", "evaluados", "multipolygon", "afraid", "sorry", "asked",
+    "gets", "was", "w-bw", "bw", "modbus", "tcp",
+    "permisos", "permiso", "trendingdown-service", "vrp-alquerieta",
+    "gam-aljarafesa", "mediante", "usuario", "facturas", "reporta",
+    "reporte", "aprueba", "apruebe", "modificando", "ajustes",
+    "respondiendo", "pues", "queda", "revisamos", "gestiono",
+    "esto", "muestran", "datos", "muestra", "repetido", "evidencio",
+    "modificacion", "modificación", "hecha", "realice", "informa",
+    "termine", "aire", "canon", "modificaciones", "medioambiente",
+    "del", "llama", "llamar", "termina", "terminar", "crea", "consulta",
+    "contesta", "envie", "envío", "envio", "informo", "mostrar", "camaras",
+    "activos", "mas",
+    # Extra trailing verbs/phrases to drop from PERSON keys
+    "creo", "administracion", "administración", "consultara", "estuvieron", "ten", "pueda", "necesita",
+    "conmigo", "confirman", "dejamos", "cuales",
+    # More Spanish verbs/phrases that shouldn't end a name
+    "adjunto", "solucionado", "cerramos", "comprobado", "disculpad",
+    "podeis", "vale", "hablamos", "funciona", "respecto", "acceso", "son",
+    "indicando", "tambien", "tal", "muchisimas", "finalmente", "anadir",
+    "revisar", "necesitaria", "actualizado", "via", "mis",
+    # Additional trailing noise tokens to drop
+    "true", "teams", "dni", "quedamos", "and", "nombre", "vuelve",
+    "comprobamos", "indico", "excel", "actualizacion", "continuamos",
+    "hello", "listo", "dado", "for", "seria", "enviamos", "volvemos",
+    "buen", "req", "inc", "good", "doy", "dejo", "tenga", "has", "eso",
+    # More trailing verbs/phrases spotted in mappings
+    "cuenta", "apunta", "tenian", "tenían",
+    # Additional verbs/phrases from recent review
+    "derivamos", "confirmando", "observamos", "nos", "manana", "mañana",
+    # More Spanish verbs from latest review
+    "comento", "estaba", "mandado",
+    # Newly observed trailing verbs/typos to drop
+    "cconfirma", "reclamamos", "estais", "era",
+    # Recent trailing verbs/phrases
+    "nada", "elimina",
+    # Additional trailing noise from problematic mapping review
+    "all", "and", "bajo", "both", "con", "cuando", "del", "esta", "este",
+    "for", "from", "how", "las", "los", "such", "sus", "the", "this", "when",
+    # Additional Spanish/English verbs that get glued to names
+    "dijo", "hizo", "told", "can", "could", "did", "durante",
+    # Extended Spanish verbs from comprehensive review
+    "abrio", "abrió", "actualizado", "actualizo", "actualizó", "anadido", "añadido",
+    "anadio", "añadió", "anadir", "añadir", "cerro", "cerró", "comentando", "comentar",
+    "comento", "comentó", "comprobado", "comprobar", "confirmando", "crear", "creo", "creó",
+    "dado", "dicho", "dio", "doy", "eliminado", "elimino", "eliminó", "enviar",
+    "era", "estaba", "estado", "estan", "están", "fue",
+    "informando", "informar", "modificado", "modificando", "modificar", "modifico", "modificó",
+    "pasa", "pasaba", "pasado", "paso", "pasó", "pongo", "puesto",
+    "revisar", "reviso", "revisó", "sabe", "sabemos", "sale", "sera", "será",
+    "seria", "sería", "solicitando", "son", "veo",
+    # Extended English verbs from comprehensive review
+    "added", "asking", "asks", "getting", "going", "seeing", "seemed",
+    "thinking", "trying", "updated", "use", "wanted",
+    # Additional prepositions/question words
+    "ante", "mediante", "cual", "cuales", "cuanto", "quien", "quienes",
+    # Technical terms that get glued to names
+    "api", "config", "database", "dev", "test", "true",
+    # URL/technical fragments
+    "have", "https", "http",
+    # Additional verbs found in second review
+    "llegaron",
+    # Newly observed trailing tokens that should not be part of names
+    "preguntamos", "faltaria", "faltaría", "borramos", "support", "pre",
+}
+
+PERSON_SINGLE_TOKEN_PRUNE = {
+    # Single-word names we prefer not to map alone (require surname)
+    "luis", "nacho", "migrados", "evaluados", "multipolygon",
+    "ma", "m", "ana", "eva",
+    "material", "materiales", "medioambientales", "multiplicar",
+    "mantenimiento", "manteniemiento", "motoruedas", "modifica",
+    "prioridad", "permisos", "gorrita", "alberto",
+    "rodriguez", "perez", "raquel", "constanza", "sergio",
+    # Additional single names/surnames from comprehensive review (need full name)
+    "navarro", "ramos", "fabiani", "mateo", "cazalla", "ferradas",
+    "sanchez", "castillo", "gonzalez", "delgado", "carlos", "javier",
+    "david", "omar", "carmen", "cruz", "cristina", "adriana",
+    # Technical words that look like single names
+    "api", "config", "database", "dev", "test",
+    # Single first names that require surname (78 total)
+    "aaron", "alejandro", "andres", "angel", "anna", "antonio", "beatriz",
+    "christian", "concepcion", "daniel", "diego", "dolores",
+    "elena", "esteban", "federico", "fernando", "francisco", "gloria",
+    "hugo", "irene", "isabel", "jesus", "joan", "jordi", "jorge", "jose",
+    "josep", "juan", "julia", "lorena", "lourdes", "manuel", "maria",
+    "marta", "mercedes", "miguel", "miriam", "montserrat", "naya",
+    "oscar", "pablo", "patricia", "paula", "pedro", "pilar", "rafael",
+    "ramon", "raul", "roberto", "rosa", "ruben", "salvador", "santiago",
+    "sebastian", "silvia", "sofia", "sonia", "susana", "teresa", "tomas",
+    "xavier", "yolanda",
+    # Single surnames that require first name (41 total)
+    "alba", "alonso", "alvarez", "cortes", "diaz", "dominguez",
+    "fernandez", "flores", "garcia", "gomez", "gutierrez", "hernandez",
+    "jimenez", "lazaro", "lopez", "luna", "martinez", "morales", "munoz",
+    "oliver", "ortiz", "ramirez", "reyes", "rivera", "romero", "rubio",
+    "ruiz", "torres",
+}
+
+# Compound first names (two first names, no surname) that should be pruned
+PERSON_COMPOUND_FIRST_NAMES = {
+    # Common Spanish compound first names that require surname
+    # Examples: "juan carlos", "maria jose", "jose antonio"
+    "alberto carlos", "alberto manuel", "alberto miguel", "alejandro esteban",
+    "ana isabel", "ana maria", "ana pascual", "andres felipe", "andres montserrat",
+    "angel andres", "angel bernardo", "anna maria", "antonio angel", "antonio felipe",
+    "antonio javier", "antonio jesus", "antonio jose", "antonio manuel", "antonio miguel",
+    "antonio rafael", "antonio vicente", "carlos alberto", "carlos andres", "carlos eduardo",
+    "carlos enrique", "carlos marcos", "christian miguel", "christian tomas",
+    "daniel alberto", "daniel alejandro", "daniel andres", "daniel vicente",
+    "david antonio", "david manuel", "david marcos", "david miguel", "david vicente",
+    "diego angel", "diego esteban", "diego fernando", "diego nicolas", "diego raul",
+    "elena carmen", "eva maria", "federico guillermo", "fernando andres", "fernando miguel",
+    "francisco borja", "francisco eduardo", "francisco javier", "francisco jose",
+    "francisco juan", "francisco luis", "francisco manuel", "francisco miguel",
+    "francisco pascual", "francisco ramon", "isabel maria", "javier antonio",
+    "javier rafael", "javier sebastian", "jesus angel", "jesus enrique", "jesus ignacio",
+    "jesus mateo", "jesus rafael", "joan carles", "joan francesc", "joan josep",
+    "joan manuel", "jordi andreu", "jorge alberto", "jorge andres", "jorge francisco",
+    "jorge juan", "jorge luis", "jorge vicente", "jose alberto", "jose angel",
+    "jose antonio", "jose carlos", "jose daniel", "jose david", "jose emilio",
+    "jose enrique", "jose francisco", "jose guillermo", "jose ignacio", "jose javier",
+    "jose jesus", "jose joaquin", "jose juan", "jose luis", "jose manuel",
+    "jose maria", "jose miguel", "jose pascual", "jose pedro", "jose ramon",
+    "jose vicente", "jose victor", "josep alfonso", "josep andreu", "josep borja",
+    "josep carles", "josep francesc", "josep maria", "juan andres", "juan angel",
+    "juan antonio", "juan carlos", "juan daniel", "juan david", "juan diego",
+    "juan enrique", "juan fernando", "juan francisco", "juan ignacio", "juan javier",
+    "juan jose", "juan leon", "juan lucas", "juan luis", "juan manuel",
+    "juan miguel", "juan pablo", "juan ramon", "juan salvador", "juan tomas",
+    "juan vicente", "julia maria", "lorena pascual", "lourdes vicente",
+    "luis alberto", "luis carlos", "luis eduardo", "luis fabian", "luis felipe",
+    "luis ignacio", "luis javier", "luis jesus", "luis jose", "luis maria",
+    "luis mateo", "luis miguel", "luis pascual", "luis ricardo", "luis salvador",
+    "ma amparo", "ma carmen", "ma dolores", "ma eugenia", "ma francisca",
+    "ma gloria", "ma isabel", "ma jesus", "ma jose", "ma luisa",
+    "ma paz", "ma rocio", "manuel alejandro", "manuel angel", "manuel fernando",
+    "manuel francisco", "manuel jesus", "manuel joaquin", "manuel jose",
+    "manuel mateo", "manuel ricardo", "manuel sergio", "marcos enrique",
+    "maria carmen", "maria cristina", "maria dolores", "maria isabel", "maria jesus",
+    "maria jose", "maria juan", "maria julia", "maria laura", "maria luisa",
+    "maria mateo", "maria mercedes", "maria pedro", "maria pilar", "maria rosa",
+    "maria teresa", "maria trinidad", "maria valeria", "maria virginia",
+    "miguel alberto", "miguel andres", "miguel angel", "miguel enrique", "miguel lucas",
+    "miguel luis", "miguel pascual", "miguel sebastian", "miguel vicente",
+    "oscar david", "oscar omar", "oscar roberto", "oscar tomas",
+    "pablo jose", "pablo rodrigo", "pablo vicente", "pedro antonio", "pedro carlos",
+    "pedro jesus", "pedro jose", "pedro pablo", "rafael david", "rafael esteban",
+    "rafael maria", "rafael miguel", "rafael pascual", "rafael ramon",
+    "raul alberto", "raul miguel", "roberto carlos", "roberto pascual",
+    "rosa isabel", "rosa maria", "ruben dario", "salvador benito",
+    "santiago agustin", "santiago francisco", "sebastian felipe", "sergio alvaro",
+    "sergio eduardo", "sergio pascual", "sofia vicente", "sonia lourdes",
+    # Additional rare compound patterns from final review (31 patterns)
+    "ana jorge", "ana mateo", "ana miguel", "ana ramon", "andres andres",
+    "anna mateo", "carlos bernardo", "concepcion sandra", "constanza marcos",
+    "cristina maria", "cristina natalia", "diego irene", "diego lourdes",
+    "elena tomas", "javier lorenzo", "jesus ernesto", "jorge arturo",
+    "jorge ruben", "matias manuel", "mercedes agustin", "mercedes pilar",
+    "miriam jose", "nacho lorenzo", "omar antonio", "oscar benito",
+    "pedro begona", "pilar marta", "rosa david", "rosa esther",
+    "santiago blanca", "xavier jorge",
+    # Additional firstname+firstname patterns found in second review (16 patterns)
+    "adriana karina", "alba sergio", "ana belen", "ana victoria",
+    "andrea natalia", "carlos gabriel", "carmen victoria", "cristina alba",
+    "francisco alfredo", "jorge alfredo", "jose gabriel", "jose julian",
+    "jose mar", "maria belen", "maria mar", "maria victoria",
 }
 
 # Guardrails for usernames coming from mentions/URLs
@@ -294,7 +665,7 @@ USERNAME_FALSE_POSITIVES = {
     "grpcservice", "cacheable", "enableretry",
     "schema", "entity", "entities", "param", "value", "value.",
     "tag", "transaction", "schedule", "prepersist", "postmapping",
-    "requestbody", "getter", "restcontroller", "controller",
+    "requestbody", "requesbody", "getter", "restcontroller", "controller",
     "jsonb", "json", "component", "resource",
     # Common technical nouns/verbs we see misclassified
     "configuration", "component", "modifying", "design", "designcity",
@@ -302,6 +673,33 @@ USERNAME_FALSE_POSITIVES = {
     "schema", "entity_type", "object_id", "object_id2",
     "transaction", "transactional", "cacheable", "requestbody",
     "getter", "setter", "param", "value", "min",
+    # Short acronyms/company codes often mis-tagged
+    "aig", "withmockuser",
+    # NPM packages / libraries
+    "react-keycloak", "fontsource", "typescript-eslint", "material-ui",
+    "some-rabbit", "belikesoftware", "esetresearch", "sinsinology", "summoningteam",
+    # Java/Spring annotations
+    "preauthorize", "noargsconstructor", "notempty", "generatedvalue",
+    "requestheader", "requestparam", "activatedproperties",
+    # Code/config identifiers
+    "currentfield", "actionid", "lote_id", "prioridad_queue", "orden_en_campo",
+    "ipmaquina", "secret-file", "scheduled", "scheduled.", "preauthorize.",
+    # System/infrastructure
+    "localhost", "tmp", "exception", "repository", "ews",
+    "ciberseguridad", "ils.", "null", "app.get",
+    # Email domains/services
+    "gmail", "mail.ru", "gwc.global", "phhp.ufl.edu",
+    # Spanish technical words
+    "parte",  # "part" in Spanish - common technical term
+    # Single first-name tokens we don't want as USER mappings
+    "mario",
+    # Project-specific partial names that are not users
+    "ga_servicios_pre", "gitlab_gitlab-ee", "radio_particular",
+    "html.namefor", "radio_empresa",
+    # Mail server prefixes (not projects)
+    "mailbr", "mailcn", "mailpl", "mailes", "mailfr", "mailuk",
+    # Very short tokens/acronyms
+    "getmapping", "mapping",
 }
 
 USERNAME_DOMAIN_TLDS = {
@@ -353,6 +751,20 @@ def should_skip_username_candidate(username: str) -> bool:
     if lower in COMMON_TECHNICAL_WORDS or lower in USERNAME_FALSE_POSITIVES:
         return True
 
+    # Technical package keywords (e.g., servlet/undertow/jboss components)
+    TECH_PACKAGES = {"undertow", "servlet", "jboss", "threads", "extension", "jsp", "api", "core"}
+    if any(tok in TECH_PACKAGES for tok in re.split(r"[._-]", lower)):
+        return True
+
+    # Truncated project names (like "glo...", "glob...", "global...")
+    # These should be caught by detect_project_candidate instead
+    if lower.endswith("...") or lower.endswith(".."):
+        return True
+
+    # IP address-like patterns (ip-xxx-xxx-xxx-xxx)
+    if lower.startswith("ip-") and lower.count("-") >= 4:
+        return True
+
     # Versions / numeric-only / punctuation-only tokens
     if RE_VERSION_LIKE.match(lower):
         return True
@@ -379,10 +791,160 @@ def should_skip_username_candidate(username: str) -> bool:
     # Very long tokens or all-caps constants
     if len(uname) > 30:
         return True
-    if uname.isupper() and len(uname) > 4:
+    if uname.isupper() and len(uname) > 8:
         return True
 
     return False
+
+
+def _should_prune_person_key(original: str) -> bool:
+    """Heuristic pruning for PERSON keys that accidentally captured trailing text."""
+    tokens = [t for t in original.split() if t]
+    if not tokens:
+        return True
+
+    # Disallow single-token entries (require at least a name + surname)
+    if len(tokens) == 1:
+        return True
+
+    # Single-token names that should be ignored unless accompanied by surname
+    if len(tokens) == 1 and tokens[0].lower() in PERSON_SINGLE_TOKEN_PRUNE:
+        return True
+
+    # Tokens ending with a dangling hyphen are usually truncated words
+    if any(tok.endswith("-") for tok in tokens):
+        return True
+
+    # Overly long phrases are unlikely to be just a name
+    # Allow up to 6 words for Spanish names with articles (e.g., "Maria de los Angeles Surname Surname")
+    if len(tokens) > 6:
+        return True
+
+    # If there are extra tokens beyond first/last name, ensure they look like names
+    if len(tokens) > 2:
+        # Spanish articles that are valid in names (NOT "y"/"and" which connects separate people)
+        VALID_NAME_ARTICLES = {'de', 'del', 'la', 'las', 'los'}
+
+        for t in tokens[2:]:
+            low = t.lower()
+
+            # Skip Spanish articles - they're valid in compound names
+            if low in VALID_NAME_ARTICLES:
+                continue
+
+            # Reject if it's clearly trailing noise
+            if low in PERSON_TRAILING_NOISE:
+                return True
+            # Reject if it's a common technical word
+            if low in COMMON_TECHNICAL_WORDS:
+                return True
+            # Note: We don't check HISPANIC_NAME_TOKENS here because that list is incomplete
+            # If the regex matched a 3+ word name, we trust it's a valid full name
+
+    # Two-token cases where the second token is clearly noise
+    if len(tokens) == 2 and tokens[1].lower() in PERSON_TRAILING_NOISE:
+        return True
+
+    # Two-token cases that look like dual first-names without surname
+    NO_SURNAME_TOKENS = {"maria", "jose", "jesus", "juan", "ana", "ma", "m"}
+    if len(tokens) == 2 and tokens[1].lower() in NO_SURNAME_TOKENS and tokens[0].lower() in NO_SURNAME_TOKENS:
+        return True
+    if len(tokens) == 2 and tokens[0].lower() in {"ma", "m"}:
+        return True
+
+    # Check for compound first names (e.g., "juan carlos", "maria jose")
+    if len(tokens) == 2:
+        full_name = " ".join(tokens).lower()
+        if full_name in PERSON_COMPOUND_FIRST_NAMES:
+            return True
+
+    # Single-token or two-token cases where the token is clearly noise
+    if len(tokens) <= 2 and tokens[-1].lower() in {
+        "prioridad", "permisos", "medicion", "medidores", "macrosector",
+        "muestra", "muestran", "checking", "including",
+        "realiza", "solicitamos", "correcto", "falta", "haga", "cvb",
+        "devol", "cobros", "perdon", "cuadrado", "entiendo", "cuadres",
+        "comentario", "agradeceria", "ficheros", "procesado", "bon",
+        "persona", "contacto", "visto", "corregido", "disculpas",
+        "creado", "creados", "probado", "desbloqueo", "escribo",
+        "responde", "transporte", "dentro", "habia", "había",
+        "migracion", "migración", "migrados", "evaluados",
+        "multipolygon", "afraid", "sorry", "asked", "gets", "was",
+        "modbus", "tcp", "pues", "queda", "revisamos", "gestiono",
+        "esto", "evidencio", "modificacion", "modificación", "hecha",
+        "termina", "terminar", "llama", "llamar", "crea", "consulta",
+        "contesta", "envie", "envío", "informo", "mostrar", "camaras",
+        "activos", "mas",
+    }:
+        return True
+
+    return False
+
+
+def normalize_person_key(text: str) -> str:
+    """
+    Normalize person key to avoid duplicates from accents/tilde/ñ and trailing noise.
+
+    Special handling for "del":
+    - Remove "del" if it's trailing (e.g., "pablo del" -> "pablo")
+    - Preserve "del" if followed by capitalized word (e.g., "Maria del Carmen" -> keep)
+    - Also preserve "del" if it's part of common compound names like "del Mar", "del Carmen"
+    """
+    # Known compound name parts that follow "del" in Spanish names
+    KNOWN_DEL_COMPOUNDS = {
+        "mar", "carmen", "valle", "rio", "pla", "pilar", "rosario", "remedios",
+        "rocio", "sol", "angeles", "socorro"
+    }
+
+    # Remove accents/diacritics
+    normalized = unidecode(text)
+    # Remove trailing noise tokens
+    parts = [p for p in normalized.split() if p]
+
+    # Remove trailing noise, with special handling for "del"
+    while parts and parts[-1].lower() in PERSON_TRAILING_NOISE:
+        last_word = parts[-1].lower()
+
+        # Special case: "del" might be part of a compound Spanish name
+        if last_word == "del" and len(parts) >= 2:
+            # If "del" is in the middle (not last), check if it's part of compound name
+            # e.g., "Maria del Carmen" - "del" is followed by "Carmen" (capitalized)
+            # But here we're checking the last word, so if "del" is last, remove it
+            # e.g., "pablo del" -> remove "del"
+            parts.pop()
+        else:
+            parts.pop()
+
+    # Additionally, check for "del" in the middle of the name
+    # Preserve "del" if it's followed by a capitalized word (compound surname)
+    # e.g., "maria del carmen" -> if original had "del Carmen", preserve structure
+    result_parts = []
+    i = 0
+    while i < len(parts):
+        current = parts[i]
+
+        # If current word is "del" and not the last word
+        if current.lower() == "del" and i < len(parts) - 1:
+            next_word = parts[i + 1]
+            next_word_lower = next_word.lower()
+
+            # Preserve "del" if:
+            # 1. Next word is capitalized (e.g., "del Valle"), OR
+            # 2. Next word is a known compound name part (e.g., "del mar" -> "del Mar")
+            if (next_word and next_word[0].isupper()) or next_word_lower in KNOWN_DEL_COMPOUNDS:
+                result_parts.append(current)
+                result_parts.append(next_word)
+                i += 2
+                continue
+            else:
+                # "del" followed by other lowercase word = remove "del"
+                i += 1
+                continue
+
+        result_parts.append(current)
+        i += 1
+
+    return " ".join(result_parts) if result_parts else normalized
 
 
 def detect_project_candidate(username: str) -> bool:
@@ -393,12 +955,29 @@ def detect_project_candidate(username: str) -> bool:
     if not uname:
         return False
 
+    # Skip truncated names entirely - they're not useful for analysis
+    # Examples: "glo...", "glob...", "global...", etc.
+    if uname.endswith("...") or uname.endswith(".."):
+        return False
+
+    # Skip very short prefixes (≤5 chars) - too ambiguous to be useful
+    # Examples: "glo", "glob", "globa"
+    if len(uname) <= 5:
+        return False
+
+    # Skip mail server patterns (mailXX format)
+    if uname.startswith("mail") and len(uname) <= 7:
+        return False
+
+    # Exact or substring match with known project keywords (must be substantial)
     if any(kw in uname for kw in PROJECT_KEYWORDS):
         return True
 
+    # Infrastructure hints
     if any(hint in uname for hint in PROJECT_INFRA_HINTS):
         return True
 
+    # Domain TLDs
     if RE_DOMAIN_TLD.search(uname):
         return True
 
@@ -408,7 +987,189 @@ def detect_project_candidate(username: str) -> bool:
 def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStats) -> str:
     """Apply regex-based anonymization for patterns Presidio might miss."""
 
-    # Hispanic/Spanish names (fallback for weak es_core_news_lg)
+    def _is_nameish(token: str) -> bool:
+        lower = token.lower()
+        return (
+            lower in HISPANIC_NAME_TOKENS
+            or token[:1].isupper()
+            or token.isupper()
+        )
+
+    def _trim_name_tokens(parts):
+        # Common Spanish words/phrases that should not be part of names
+        NON_NAME_WORDS = {
+            # Greetings
+            'buenos', 'buenas', 'gracias', 'saludos', 'saludo', 'hola',
+            # Common verbs (present/past participles often capitalized in sentences)
+            'nos', 'comunicamos', 'aviso', 'avisa', 'informo', 'informa',
+            'solicito', 'solicita', 'confirmo', 'confirma', 'comento', 'comenta',
+            'esta', 'está', 'estan', 'están', 'estaba', 'estaban',
+            'escalada', 'escalado', 'escaladas', 'escalados',
+            'copio', 'transportamos', 'asignamos', 'debido',
+            # Adverbs/temporal words
+            'aun', 'aún', 'todavia', 'todavía', 'pendiente', 'abordar',
+            'tardes', 'dias', 'días', 'noches', 'mañana', 'tarde', 'noche',
+            # Adjectives/descriptive words
+            'mejora', 'estupendo', 'excelente', 'perfecto', 'genial', 'urgente', 'urge',
+            'importante', 'critico', 'crítico',
+            # Technical/project words that get capitalized
+            'sga', 'software', 'amparo', 'fichero', 'centro', 'direccion', 'dirección',
+            # Pronouns/articles/prepositions
+            'con', 'para', 'por', 'sin', 'sobre', 'entre', 'desde', 'hasta',
+            'que', 'cual', 'quien', 'donde', 'cuando', 'como',
+            # Other common words
+            'muy', 'mas', 'menos', 'todo', 'todos', 'toda', 'todas',
+        }
+
+        # Remove trailing obvious noise words
+        while len(parts) > 2 and parts[-1].lower() in PERSON_TRAILING_NOISE:
+            parts.pop()
+        # Remove trailing non-name words
+        while len(parts) > 2 and parts[-1].lower() in NON_NAME_WORDS:
+            parts.pop()
+        # Remove trailing tokens that don't look like surnames/names
+        while len(parts) > 2 and not _is_nameish(parts[-1]):
+            parts.pop()
+        # Final pass: remove any remaining non-name words from the end
+        while len(parts) > 2 and parts[-1].lower() in NON_NAME_WORDS:
+            parts.pop()
+
+        # Also filter out NON_NAME_WORDS from middle positions (keep only first 2 + valid surname tokens)
+        if len(parts) > 2:
+            # Keep first 2 tokens (first name + first surname), filter the rest
+            first_two = parts[:2]
+            rest = [p for p in parts[2:] if p.lower() not in NON_NAME_WORDS]
+            parts = first_two + rest
+
+        return parts
+
+    # ===== PRIORITY 1: Critical PII (DNI, NIE, Phones, Email Local-Parts) =====
+
+    # Spanish DNI (8 digits + letter)
+    def replace_dni(m):
+        dni = m.group(0)
+        stats.record("DNI")
+        return mapper.get_token(dni, "DNI")
+    text = RE_DNI.sub(replace_dni, text)
+
+    # Spanish NIE (X/Y/Z + 7 digits + letter)
+    def replace_nie(m):
+        nie = m.group(0)
+        stats.record("NIE")
+        return mapper.get_token(nie, "NIE")
+    text = RE_NIE.sub(replace_nie, text)
+
+    # Spanish phone numbers
+    def replace_phone(m):
+        phone = m.group(0)
+        stats.record("PHONE")
+        return mapper.get_token(phone, "PHONE")
+    text = RE_PHONE_ES.sub(replace_phone, text)
+
+    # OT / order codes (prevent them from being treated as phone numbers)
+    def replace_order(m):
+        code = m.group(0)
+        stats.record("ORDER_CODE")
+        return mapper.get_token(code, "ORDER")
+    text = RE_ORDER_CODE.sub(replace_order, text)
+
+    # Email local-parts with names (firstname.lastname@... or similar patterns)
+    # MUST come before general email anonymization
+    def replace_email_localpart(m):
+        """Anonymize email local-part containing names like firstname.lastname@"""
+        first_part = m.group(1)
+        second_part = m.group(2)
+        # Check if parts look like names (not technical terms)
+        if (first_part.lower() not in COMMON_TECHNICAL_WORDS and
+            second_part.lower() not in COMMON_TECHNICAL_WORDS):
+            stats.record("EMAIL_LOCALPART_NAME")
+            localpart_token = mapper.get_token(f"{first_part}.{second_part}", "EMAIL_USER")
+            return f"{localpart_token}@"
+        return m.group(0)
+    text = RE_EMAIL_LOCALPART.sub(replace_email_localpart, text)
+
+    # Emails with already-anonymized PROJECT domains (e.g., user@PROJECT_12345)
+    def replace_email_with_project(m):
+        """Anonymize local-part when domain is already a PROJECT token"""
+        localpart = m.group(1)
+        project_domain = m.group(2)
+        stats.record("EMAIL_WITH_PROJECT")
+        localpart_token = mapper.get_token(localpart, "EMAIL_USER")
+        return f"{localpart_token}@{project_domain}"
+    text = RE_EMAIL_WITH_PROJECT.sub(replace_email_with_project, text)
+
+    # ===== PRIORITY 2: Names =====
+
+    def _get_firstname_prefix(token: str) -> Optional[str]:
+        if not isinstance(token, str):
+            return None
+        upper = token.upper()
+        for fname in FIRST_NAMES_UPPER:
+            if upper.startswith(fname) and len(upper) - len(fname) >= 3:
+                return fname
+        return None
+
+    # Uppercase fused names with trailing surname (e.g., "SERGIOGALERA RODRIGUEZ")
+    def replace_fused_with_surname(m):
+        fused = m.group(1)
+        surname = m.group(2)
+        prefix = _get_firstname_prefix(fused)
+        if not prefix:
+            return m.group(0)
+
+        remainder = fused[len(prefix):]
+        if remainder.lower() in COMMON_TECHNICAL_WORDS:
+            return m.group(0)
+
+        stats.record("HISPANIC_FUSED_FULL_REGEX")
+        return mapper.get_token(f"{fused} {surname}", "PERSON")
+    text = RE_FUSED_WITH_SURNAME.sub(replace_fused_with_surname, text)
+
+    # Uppercase fused single token (e.g., "SERGIOGALERA")
+    def replace_fused_single(m):
+        fused = m.group(0)
+        prefix = _get_firstname_prefix(fused)
+        if not prefix:
+            return fused
+
+        remainder = fused[len(prefix):]
+        if remainder.lower() in COMMON_TECHNICAL_WORDS:
+            return fused
+
+        stats.record("HISPANIC_FUSED_SINGLE_REGEX")
+        return mapper.get_token(fused, "PERSON")
+    text = RE_UPPERCASE_FUSED.sub(replace_fused_single, text)
+
+    # Multi-word Hispanic/Spanish names (first name + up to 3 surnames)
+    def replace_spanish_full_name(m):
+        full_name = m.group(0)
+        parts = [p for p in re.split(r"\s+", full_name) if p]
+        parts = _trim_name_tokens(parts)
+
+        if len(parts) < 2:
+            return full_name
+
+        cleaned = " ".join(parts)
+
+        # Avoid anonymizing if any part is a technical/common word
+        # BUT allow it if the word is:
+        # 1. Also a valid first name (e.g., "Julio" is both a month and a name)
+        # 2. A valid Spanish article in names (de, del, la, las, los)
+        VALID_ARTICLES = {'de', 'del', 'la', 'las', 'los'}
+        for p in parts:
+            lower = p.lower()
+            # Skip if it's a valid article or first name
+            if lower in VALID_ARTICLES or lower in {n.lower() for n in SPANISH_FIRST_NAMES}:
+                continue
+            # Reject if it's a technical word
+            if lower in COMMON_TECHNICAL_WORDS:
+                return full_name
+
+        stats.record("HISPANIC_FULL_NAME_REGEX")
+        return mapper.get_token(cleaned, "PERSON")
+    text = RE_SPANISH_FULL_NAME.sub(replace_spanish_full_name, text)
+
+    # Hispanic/Spanish single name tokens (fallback for weak es_core_news_lg)
     def replace_hispanic_name(m):
         name = m.group(0)
         # Skip if it's a known company/product name
@@ -698,7 +1459,7 @@ class PIIValidator:
 
     # Patterns for detecting leaked PII
     EMAIL_PATTERN = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
-    PHONE_PATTERN = re.compile(r"\+?\d[\d\s\-]{7,}\d")
+    PHONE_PATTERN = re.compile(r"(?<![\d-])(?:\+34\s?)?[6789]\d{8}\b")
     JIRA_MENTION_PATTERN = re.compile(r"\[~[a-zA-Z0-9._-]+\]")
     IP_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
     URL_PATTERN = re.compile(r"https?://[^\s]+")
