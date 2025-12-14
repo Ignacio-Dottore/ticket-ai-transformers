@@ -247,6 +247,13 @@ SPANISH_FIRST_NAMES = {
     "Calatrava", "Loarte", "Ferrer", "Rodríguez", "Rodriguez", "Álvarez",
     "Alvarez", "Manzana", "Oliver", "Florian", "Margarita", "Tino",
     "Navarro", "Grau",
+    # Newly observed leaking names
+    "Alejandra", "Neyder", "Néstor", "Nestor", "Solange", "Adolfo",
+    "Marcos", "Lara", "Antoni", "Félix", "Felix", "Patxi", "Paloma",
+    "Laura", "Mónica", "Monica", "Rocío", "Rocio", "Bruno", "Patricio",
+    "Elisa", "Renato", "Nilsen", "Borja", "Jon", "Tania", "Ángela",
+    "Angela", "Roger", "Higinio", "Ramón", "Ramon", "Ander", "Arnau",
+    "Andreu", "Aitor",
 }
 
 HISPANIC_NAME_TOKENS_CAPITALIZED = {
@@ -269,9 +276,12 @@ HISPANIC_NAME_TOKENS_CAPITALIZED = {
 }
 
 # Include both capitalized and lowercase versions for case-insensitive matching
-HISPANIC_NAME_TOKENS = set(SPANISH_FIRST_NAMES) | HISPANIC_NAME_TOKENS_CAPITALIZED | {
-    s.lower() for s in HISPANIC_NAME_TOKENS_CAPITALIZED
-}
+HISPANIC_NAME_TOKENS = (
+    set(SPANISH_FIRST_NAMES)
+    | HISPANIC_NAME_TOKENS_CAPITALIZED
+    | {s.lower() for s in HISPANIC_NAME_TOKENS_CAPITALIZED}
+    | {s.lower() for s in SPANISH_FIRST_NAMES}
+)
 
 FIRST_NAMES_UPPER = {n.upper() for n in SPANISH_FIRST_NAMES}
 
@@ -306,9 +316,22 @@ RE_SPANISH_FULL_NAME = re.compile(
 # Uppercase fused tokens (e.g., "SERGIOGALERA" or "SERGIOGALERA RODRIGUEZ")
 RE_UPPERCASE_FUSED = re.compile(r"\b[A-ZÁÉÍÓÚÑ]{8,}\b")
 RE_FUSED_WITH_SURNAME = re.compile(r"\b([A-ZÁÉÍÓÚÑ]{6,})\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ-]{2,})\b")
+# Uppercase fused + surname with trailing lowercase noise (e.g., "RODRIGUEZlog")
+RE_FUSED_WITH_SURNAME_TRAILING = re.compile(r"\b([A-ZÁÉÍÓÚÑ]{6,})\s+([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ-]{2,})([a-z]{1,6})\b")
+# Mixed-case fused tokens after title-casing (e.g., "Sergiogalera")
+RE_FUSED_MIXED = re.compile(r"\b[A-Za-zÁÉÍÓÚÑáéíóúñ]{8,}\b")
 
 # Order/OT codes like 7-54972810 or 13-65415737
 RE_ORDER_CODE = re.compile(r"\b\d{1,2}-\d{7,8}\b")
+
+# Leftover names that precede an already-anonymized token (e.g., "ALEJANDRA PERSON_0127")
+RE_NAME_BEFORE_TOKEN = re.compile(
+    r"\b([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑñáéíóúü]{2,}(?:\s+[A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑñáéíóúü]{2,}){0,2})\s+"
+    r"((?:PERSON|USER|EMAILUSER|PROJECT|ORDER|URL|PHONE|IP)_\d{3,})"
+)
+
+# Bare usernames (author fields) like "jdeluque", "jfmarlo"
+RE_BARE_USERNAME = re.compile(r"^[A-Za-z0-9._-]{3,}$")
 
 # Common false-positive words that look like usernames or names
 # This includes Spanish stopwords, common verbs, technical terms, etc.
@@ -805,10 +828,11 @@ def _should_prune_person_key(original: str) -> bool:
 
     # Disallow single-token entries (require at least a name + surname)
     if len(tokens) == 1:
-        return True
-
-    # Single-token names that should be ignored unless accompanied by surname
-    if len(tokens) == 1 and tokens[0].lower() in PERSON_SINGLE_TOKEN_PRUNE:
+        lower = tokens[0].lower()
+        # Allow known person-like tokens (first names/surnames) to be anonymized
+        if lower in HISPANIC_NAME_TOKENS and lower not in COMMON_TECHNICAL_WORDS:
+            return False
+        # Otherwise, keep strict pruning for single tokens
         return True
 
     # Tokens ending with a dangling hyphen are usually truncated words
@@ -845,17 +869,18 @@ def _should_prune_person_key(original: str) -> bool:
     if len(tokens) == 2 and tokens[1].lower() in PERSON_TRAILING_NOISE:
         return True
 
-    # Two-token cases that look like dual first-names without surname
-    NO_SURNAME_TOKENS = {"maria", "jose", "jesus", "juan", "ana", "ma", "m"}
-    if len(tokens) == 2 and tokens[1].lower() in NO_SURNAME_TOKENS and tokens[0].lower() in NO_SURNAME_TOKENS:
-        return True
-    if len(tokens) == 2 and tokens[0].lower() in {"ma", "m"}:
-        return True
-
-    # Check for compound first names (e.g., "juan carlos", "maria jose")
     if len(tokens) == 2:
         full_name = " ".join(tokens).lower()
+
+        # Allow anonymizing common compound first names (privacy > precision here)
         if full_name in PERSON_COMPOUND_FIRST_NAMES:
+            return False
+
+        # Two-token cases that look like dual first-names without surname
+        NO_SURNAME_TOKENS = {"maria", "jose", "jesus", "juan", "ana", "ma", "m"}
+        if tokens[1].lower() in NO_SURNAME_TOKENS and tokens[0].lower() in NO_SURNAME_TOKENS:
+            return True
+        if tokens[0].lower() in {"ma", "m"}:
             return True
 
     # Single-token or two-token cases where the token is clearly noise
@@ -1034,6 +1059,18 @@ def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStat
         while len(parts) > 2 and parts[-1].lower() in NON_NAME_WORDS:
             parts.pop()
 
+        # If any trailing noise/non-name remains in the tail, drop everything after it
+        if len(parts) > 2:
+            cutoff = None
+            for i in range(len(parts) - 1, -1, -1):
+                token = parts[i]
+                low = token.lower()
+                if low in PERSON_TRAILING_NOISE or low in NON_NAME_WORDS or low in COMMON_TECHNICAL_WORDS or not _is_nameish(token):
+                    cutoff = i - 1
+                    break
+            if cutoff is not None and cutoff + 1 < len(parts):
+                parts = parts[: max(cutoff + 1, 0)]
+
         # Also filter out NON_NAME_WORDS from middle positions (keep only first 2 + valid surname tokens)
         if len(parts) > 2:
             # Keep first 2 tokens (first name + first surname), filter the rest
@@ -1140,6 +1177,37 @@ def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStat
         return mapper.get_token(fused, "PERSON")
     text = RE_UPPERCASE_FUSED.sub(replace_fused_single, text)
 
+    # Uppercase fused + surname with trailing lowercase noise (e.g., "SERGIOGALERA RODRIGUEZlog")
+    def replace_fused_with_surname_trailing(m):
+        fused = m.group(1)
+        surname = m.group(2)
+        prefix = _get_firstname_prefix(fused)
+        if not prefix:
+            return m.group(0)
+
+        remainder = fused[len(prefix):]
+        if remainder.lower() in COMMON_TECHNICAL_WORDS:
+            return m.group(0)
+
+        stats.record("HISPANIC_FUSED_FULL_REGEX")
+        return mapper.get_token(f"{fused} {surname}", "PERSON")
+    text = RE_FUSED_WITH_SURNAME_TRAILING.sub(replace_fused_with_surname_trailing, text)
+
+    # Mixed-case fused single token (e.g., "Sergiogalera")
+    def replace_fused_single_mixed(m):
+        fused = m.group(0)
+        prefix = _get_firstname_prefix(fused)
+        if not prefix:
+            return fused
+
+        remainder = fused[len(prefix):]
+        if len(remainder) < 3 or remainder.lower() in COMMON_TECHNICAL_WORDS:
+            return fused
+
+        stats.record("HISPANIC_FUSED_SINGLE_MIXED_REGEX")
+        return mapper.get_token(fused, "PERSON")
+    text = RE_FUSED_MIXED.sub(replace_fused_single_mixed, text)
+
     # Multi-word Hispanic/Spanish names (first name + up to 3 surnames)
     def replace_spanish_full_name(m):
         full_name = m.group(0)
@@ -1178,6 +1246,22 @@ def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStat
         stats.record("HISPANIC_NAME_REGEX")
         return mapper.get_token(name, "PERSON")
     text = RE_HISPANIC_NAME.sub(replace_hispanic_name, text)
+
+    # Cleanup: names that remain right before an anonymized token (e.g., "ALEJANDRA PERSON_0127")
+    def drop_name_before_token(m):
+        name_chunk = m.group(1)
+        parts = name_chunk.split()
+        first_token = parts[0].lower()
+
+        if first_token in {"customer", "copy"}:
+            # Preserve the marker but drop the leaked name
+            if len(parts) > 1:
+                return parts[0] + " " + m.group(2)
+            return m.group(0)
+
+        stats.record("NAME_BEFORE_TOKEN")
+        return m.group(2)
+    text = RE_NAME_BEFORE_TOKEN.sub(drop_name_before_token, text)
 
     # Jira mentions: [~username]
     def replace_jira_mention(m):
@@ -1269,6 +1353,17 @@ def apply_regex_fallbacks(text: str, mapper: PersonMapper, stats: AnonymizerStat
         stats.record("IP_ADDRESS")
         return mapper.get_token(ip, "IP")
     text = RE_IP_ADDRESS.sub(replace_ip, text)
+
+    # Author-name style bare usernames (no markers) e.g., "jdeluque"
+    stripped = text.strip()
+    if RE_BARE_USERNAME.fullmatch(stripped):
+        lower = stripped.lower()
+        if detect_project_candidate(stripped):
+            return text
+        if should_skip_username_candidate(stripped) and not lower.startswith("jirauser"):
+            return text
+        stats.record("BARE_USERNAME")
+        return mapper.get_token(stripped, "USER")
 
     return text
 
