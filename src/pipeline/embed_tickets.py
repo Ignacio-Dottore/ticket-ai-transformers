@@ -37,6 +37,14 @@ def _resolve(path: str | Path) -> Path:
     return Path(path).expanduser().resolve()
 
 
+def _count_rows(csv_path: Path, column: str) -> int:
+    """Count rows via chunked reads to avoid loading full column into RAM."""
+    total = 0
+    for chunk in pd.read_csv(csv_path, usecols=[column], chunksize=100_000):
+        total += len(chunk)
+    return total
+
+
 def _cpu_batch_override(default_bs: int) -> int:
     """Optional env override for CPU batch size to keep memory low."""
     override = os.environ.get("EMBED_CPU_MAX_BATCH", "")
@@ -131,6 +139,18 @@ def _encode_with_backoff(
             raise
 
 
+def _iter_text_chunks(input_path: Path, start_from: int, chunksize: int = 1000):
+    """Yield lists of narratives starting from start_from using CSV chunking."""
+    skiprows = range(1, start_from + 1) if start_from > 0 else None
+    for chunk in pd.read_csv(
+        input_path,
+        usecols=["full_narrative"],
+        skiprows=skiprows,
+        chunksize=chunksize,
+    ):
+        yield chunk["full_narrative"].fillna("").tolist()
+
+
 # ======================================================================
 # MAIN PIPELINE
 # ======================================================================
@@ -164,7 +184,7 @@ def run(cfg: EmbedConfig) -> None:
 
     # Get total count first (use pandas to handle multi-line fields correctly)
     log.info("Counting total records...")
-    total = len(pd.read_csv(input_path, usecols=["id"]))
+    total = _count_rows(input_path, "id")
     log.info("Total records: %s", f"{total:,}")
 
     checkpoint_exists = False
@@ -193,31 +213,6 @@ def run(cfg: EmbedConfig) -> None:
         del embeddings_temp
         embeddings = None
 
-    # Load only the data we need - use chunking for memory efficiency
-    log.info("Loading narratives from %s", input_path)
-    if start_from > 0:
-        # Only load remaining texts using chunking
-        texts_remaining = []
-        chunksize = 1000
-        for chunk in pd.read_csv(input_path, usecols=["full_narrative"],
-                                 skiprows=range(1, start_from + 1),
-                                 chunksize=chunksize):
-            texts_remaining.extend(chunk["full_narrative"].fillna("").tolist())
-        log.info("Loaded %s remaining narratives (skipped %s already processed)",
-                 f"{len(texts_remaining):,}", f"{start_from:,}")
-    else:
-        # Load all data using chunking
-        texts_remaining = []
-        chunksize = 1000
-        for chunk in pd.read_csv(input_path, usecols=["full_narrative"],
-                                 chunksize=chunksize):
-            texts_remaining.extend(chunk["full_narrative"].fillna("").tolist())
-        log.info("Loaded %s narratives from %s", f"{total:,}", input_path)
-
-    # Free memory
-    import gc
-    gc.collect()
-
     # Load model (allow forcing CPU via env var)
     force_cpu = os.environ.get("EMBED_FORCE_CPU", "").lower() in {"1", "true", "yes", "cpu"}
     device = "cpu" if force_cpu else ("cuda" if torch.cuda.is_available() else "cpu")
@@ -237,49 +232,55 @@ def run(cfg: EmbedConfig) -> None:
         embeddings = np.zeros((total, dim), dtype=np.float32)
 
     # Encode remaining texts
-    num_remaining = len(texts_remaining)
+    num_remaining = total - start_from
     current_device = device
     current_batch_size = batch_size
     if current_device == "cpu":
         current_batch_size = _cpu_batch_override(current_batch_size)
     current_model = model
+    batch_counter = 0
+    processed = start_from
     if num_remaining > 0:
         log.info("Encoding %s remaining texts...", f"{num_remaining:,}")
-        i = 0
-        while i < num_remaining:
-            batch_texts = texts_remaining[i:min(i + current_batch_size, num_remaining)]
+        for text_chunk in _iter_text_chunks(input_path, start_from):
+            chunk_len = len(text_chunk)
+            j = 0
+            while j < chunk_len:
+                batch_texts = text_chunk[j : j + current_batch_size]
 
-            # Calculate the actual index in the full embeddings array
-            embedding_start_idx = start_from + i
-
-            emb, used_bs, current_model, current_device = _encode_with_backoff(
-                current_model,
-                current_device,
-                batch_texts,
-                current_batch_size,
-                cfg,
-                log,
-            )
-
-            embeddings[embedding_start_idx : embedding_start_idx + len(emb)] = emb
-
-            # Log progress and save checkpoint periodically (every ~50 batches of the current size)
-            if (i // max(used_bs, 1)) % 50 == 0 and not checkpoint_exists:  # Checkpointing only for fresh runs
-                log.info(
-                    "Encoded %s / %s texts (batch_size=%s, device=%s)",
-                    f"{embedding_start_idx + len(emb):,}",
-                    f"{total:,}",
-                    used_bs,
+                embedding_start_idx = processed + j
+                emb, used_bs, current_model, current_device = _encode_with_backoff(
+                    current_model,
                     current_device,
+                    batch_texts,
+                    current_batch_size,
+                    cfg,
+                    log,
                 )
-                np.save(checkpoint_path, embeddings)
 
-            # Advance by the actual encoded count
-            i += len(emb)
-            current_batch_size = used_bs
+                embeddings[embedding_start_idx : embedding_start_idx + len(emb)] = emb
 
-        # After resuming, we need to flush the changes to the mmaped file
-        if checkpoint_exists and hasattr(embeddings, 'flush'):
+                batch_counter += 1
+                # Log and persist progress every ~50 batches; flush mmap on resume
+                if batch_counter == 1 or batch_counter % 50 == 0:
+                    log.info(
+                        "Encoded %s / %s texts (batch_size=%s, device=%s)",
+                        f"{embedding_start_idx + len(emb):,}",
+                        f"{total:,}",
+                        used_bs,
+                        current_device,
+                    )
+                    if checkpoint_exists and hasattr(embeddings, "flush"):
+                        embeddings.flush()
+                    elif not checkpoint_exists:
+                        np.save(checkpoint_path, embeddings)
+
+                j += len(emb)
+                current_batch_size = used_bs
+
+            processed += chunk_len
+
+        if checkpoint_exists and hasattr(embeddings, "flush"):
             log.info("Flushing changes to checkpoint file...")
             embeddings.flush()
 
