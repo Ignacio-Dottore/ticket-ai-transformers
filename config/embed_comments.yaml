@@ -8,7 +8,7 @@ paths:
 
 model:
   name_or_path: "models/bge-m3"
-  batch_size: 128
+  batch_size: 256
   max_seq_len: 512
   normalize_embeddings: true
 
