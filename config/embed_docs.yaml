@@ -1,0 +1,18 @@
+run_name: "doc_embeddings_v1"
+
+paths:
+  input_csv: "results/documentation_clean.csv"
+  embeddings_npy: "results/embeddings/doc_embeddings.npy"
+  records_metadata_csv: "results/embeddings/doc_records_metadata.csv"
+  run_metadata_json: "results/embeddings/doc_embedding_run.json"
+
+model:
+  name_or_path: "models/bge-m3"
+  batch_size: 256
+  max_seq_len: 512
+  normalize_embeddings: true
+
+seed: 42
+
+logging:
+  level: "INFO"
