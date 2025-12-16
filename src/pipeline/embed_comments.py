@@ -215,10 +215,10 @@ def run(cfg: EmbedConfig) -> None:
     dim = model.get_sentence_embedding_dimension()
 
     if checkpoint_exists:
-        log.info("Opening checkpoint file in r+ mode...")
-        embeddings = np.load(checkpoint_path, mmap_mode="r+")
+        log.info("Loading checkpoint into memory (no mmap to avoid WSL2 I/O bottleneck)...")
+        embeddings = np.load(checkpoint_path)  # Load into RAM instead of mmap
     else:
-        log.info("Creating new embedding array...")
+        log.info("Creating new embedding array in memory...")
         embeddings = np.zeros((total, dim), dtype=np.float32)
 
     num_remaining = len(texts_remaining)
@@ -246,6 +246,7 @@ def run(cfg: EmbedConfig) -> None:
 
             embeddings[embedding_start_idx : embedding_start_idx + len(emb)] = emb
 
+            # Log progress every 50 batches
             if (i // max(used_bs, 1)) % 50 == 0:
                 log.info(
                     "Encoded %s / %s comments (batch_size=%s, device=%s)",
@@ -254,17 +255,16 @@ def run(cfg: EmbedConfig) -> None:
                     used_bs,
                     current_device,
                 )
-                if not checkpoint_exists:
-                    np.save(checkpoint_path, embeddings)
-                elif hasattr(embeddings, "flush"):
-                    embeddings.flush()
+
+            # Save checkpoint to disk less frequently (in-memory array, so this is fast)
+            if (i // max(used_bs, 1)) % 1000 == 0:
+                np.save(checkpoint_path, embeddings)
 
             i += len(emb)
             current_batch_size = used_bs
 
-        if checkpoint_exists and hasattr(embeddings, "flush"):
-            log.info("Flushing changes to checkpoint file...")
-            embeddings.flush()
+        log.info("Saving final checkpoint...")
+        np.save(checkpoint_path, embeddings)
 
     log.info("Encoding complete: %s comments", f"{total:,}")
 
