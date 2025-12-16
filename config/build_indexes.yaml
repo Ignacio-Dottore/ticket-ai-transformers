@@ -1,0 +1,90 @@
+run_name: "vector_indexes_v1"
+
+# Paths to embeddings and metadata
+embeddings:
+  docs:
+    embeddings_npy: "results/embeddings/doc_embeddings.npy"
+    metadata_csv: "results/embeddings/doc_records_metadata.csv"
+    text_source_csv: "results/documentation_clean.csv"
+    text_column: "clean_text"
+
+  tickets:
+    embeddings_npy: "results/embeddings/ticket_embeddings.npy"
+    metadata_csv: "results/embeddings/ticket_records_metadata.csv"
+    text_source_csv: "results/narratives/tickets_narratives.csv"
+    text_column: "full_narrative"
+    id_column: "id"  # Column name in metadata (not ticket_id)
+
+  comments:
+    embeddings_npy: "results/embeddings/comment_embeddings.npy"
+    metadata_csv: "results/embeddings/comment_records_metadata.csv"
+    text_source_csv: "results/narratives/comments_narratives.csv"
+    text_column: "body_clean"
+
+# Output paths for indexes
+output:
+  base_dir: "results/indexes"
+  docs:
+    # Dense (FAISS) index
+    index_file: "results/indexes/docs_dense.index"
+    metadata_file: "results/indexes/docs_dense_metadata.parquet"
+    config_file: "results/indexes/docs_dense_config.json"
+    # Sparse (BM25) index
+    sparse_index_file: "results/indexes/docs_sparse.pkl"
+    sparse_metadata_file: "results/indexes/docs_sparse_metadata.parquet"
+    sparse_config_file: "results/indexes/docs_sparse_config.json"
+  tickets:
+    # Dense (FAISS) index
+    index_file: "results/indexes/tickets_dense.index"
+    metadata_file: "results/indexes/tickets_dense_metadata.parquet"
+    config_file: "results/indexes/tickets_dense_config.json"
+    # Sparse (BM25) index
+    sparse_index_file: "results/indexes/tickets_sparse.pkl"
+    sparse_metadata_file: "results/indexes/tickets_sparse_metadata.parquet"
+    sparse_config_file: "results/indexes/tickets_sparse_config.json"
+  comments:
+    # Dense (FAISS) index
+    index_file: "results/indexes/comments_dense.index"
+    metadata_file: "results/indexes/comments_dense_metadata.parquet"
+    config_file: "results/indexes/comments_dense_config.json"
+    # Sparse (BM25) index
+    sparse_index_file: "results/indexes/comments_sparse.pkl"
+    sparse_metadata_file: "results/indexes/comments_sparse_metadata.parquet"
+    sparse_config_file: "results/indexes/comments_sparse_config.json"
+
+# Dense index configuration (FAISS)
+dense_index_config:
+  # Index type: "flat" (exact), "ivf" (fast approximate), "hnsw" (balanced)
+  index_type: "hnsw"
+
+  # Metric: "l2" (Euclidean) or "ip" (inner product/cosine for normalized vectors)
+  metric: "ip"
+
+  # IVF parameters (only used if index_type = "ivf")
+  nlist: 100        # number of clusters
+  nprobe: 10        # number of clusters to search
+
+  # HNSW parameters (only used if index_type = "hnsw")
+  ef_search: 64           # search quality (higher = better but slower)
+  ef_construction: 40     # build quality (higher = better index but slower build)
+
+  # GPU acceleration (requires faiss-gpu)
+  use_gpu: false
+
+# Sparse index configuration (BM25)
+sparse_index_config:
+  # BM25 parameters
+  k1: 1.5  # Term frequency saturation (1.2-2.0 typical)
+  b: 0.75  # Document length normalization (0.0-1.0)
+
+  # Tokenizer: "simple" (preserves technical terms) or "whitespace"
+  tokenizer: "simple"
+
+# Which sources to index
+sources_to_index:
+  - docs
+  - tickets
+  - comments
+
+logging:
+  level: "INFO"
