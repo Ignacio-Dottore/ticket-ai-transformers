@@ -51,20 +51,22 @@ Se desarrolló inicialmente como mi Tesis de Maestría en Ingeniería en Datos (
 
 ```
 TicketAI
-├── config/                      # YAML configs for cleaning, dedup, embeddings, anonymization
+├── config/                      # YAML configs: cleaning, dedup, embeddings, indexes, RAG
 ├── data/
-│   ├── raw/                     # raw tickets, comments, PDFs (not committed)
-│   ├── processed/               # cleaned + anonymized datasets
-│   └── dedup/                   # semantic deduplication results
-├── notebooks/                   # EDA + reporting
-├── scripts/                     # run_* CLI entry points
+│   ├── raw/                     # raw tickets/comments (not committed)
+│   └── processed/               # cleaned + anonymized datasets
+├── docs/                        # extra documentation (e.g., anonymization)
+├── scripts/                     # CLI entry points (run_* and demos)
 ├── src/
 │   ├── pipeline/                # cleaning, dedup, narrative builder, embeddings
+│   ├── retrieval/               # hybrid search + indexes
+│   ├── rag/                     # RAG pipeline (context builder, prompts, LLM client)
 │   └── utils/                   # config loader, anonymizer, helpers
 ├── results/
-│   ├── narratives/              # ticket narratives + comment datasets
-│   ├── embeddings/              # .npy embeddings + metadata
-│   └── metrics/                 # evaluation results
+│   ├── dedup/
+│   ├── narratives/
+│   ├── embeddings/
+│   └── indexes/
 └── README.md
 ```
 
@@ -74,23 +76,23 @@ All pipeline steps are reproducible and config-driven through YAML.
 
 ## 🧩 Pipeline Architecture / Arquitectura del pipeline
 
-Below is the full architecture, including GDPR anonymization and multi-vector RAG retrieval.
+Below is the full architecture, including GDPR anonymization and hybrid RAG retrieval.
 
 ```mermaid
 flowchart TD
     A[Raw Data<br/>tickets.csv, comments.csv, PDFs] --> B[Cleaning & Normalization]
     B --> C[GDPR Anonymization<br/>Presidio + Regex<br/>Deterministic Mapping]
-    C --> D[Semantic Deduplication<br/>BGE-M3 Near-Duplicates]
+    C --> D[Semantic Deduplication<br/>Near-Duplicates]
     D --> E[Narrative Builder<br/>Summary + Description + Chronological Comments]
-    E --> F[Embeddings<br/>Tickets / Comments / Docs<br/>BGE-M3 → .npy]
-    F --> G[Vector Database<br/>FAISS or pgvector<br/>Ticket + Comment + Doc Indexes]
-    G --> H[RAG Layer<br/>Answer synthesis<br/>Classification, escalation, suggestions]
+    E --> F[Embeddings<br/>Tickets / Comments / Docs → .npy]
+    F --> G[Hybrid Indexes<br/>FAISS + BM25]
+    G --> H[RAG Layer<br/>Answer synthesis + citations]
 ```
 
 **📜 ASCII fallback (if Mermaid can't render)**
 ```
 RAW DATA → Cleaning → GDPR Anonymization → Deduplication
-        → Narrative Builder → Embeddings → Vector DB → RAG Reasoning
+        → Narrative Builder → Embeddings → Hybrid Indexes → RAG
 ```
 
 ---
@@ -112,10 +114,7 @@ TicketAI includes a professional-grade anonymization layer, required for real en
 - **Audit logs** with statistics
 - **Post-anonymization validation** (PII leakage check)
 
-**Your employers will love this.** It demonstrates:
-- Security awareness
-- Enterprise readiness
-- Awareness of legal constraints
+See `docs/ANONYMIZATION.md` for installation and validation guidance.
 
 ---
 
@@ -128,7 +127,24 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2️⃣ Run the full pipeline
+### 2️⃣ Configure environment (recommended)
+Most scripts import from `src/`, so run from the repo root with `PYTHONPATH=.`:
+
+```bash
+export PYTHONPATH=.
+```
+
+### 3️⃣ Configure API keys (for RAG)
+```bash
+cp .env.example .env
+# edit .env and set your real keys
+set -a; source .env; set +a
+```
+
+**Security note:** keep secrets in `.env` / environment variables (do not commit). `config/rag.yaml` should not contain real keys.
+
+### 4️⃣ Run the full data pipeline
+All paths are controlled by the YAML files in `config/`.
 
 **Step 1 — Clean raw tickets**
 ```bash
@@ -155,44 +171,58 @@ python scripts/run_comments_dedup.py --config config/dedup_comments.yaml
 python scripts/run_prepare_narratives.py --config config/prepare_narratives.yaml
 ```
 
-**Step 6 — Embed ticket narratives**
+**Step 6 — Create embeddings**
 ```bash
 python scripts/run_embed_tickets.py --config config/embed_tickets.yaml
-```
-
-**Step 7 — Embed comments**
-```bash
 python scripts/run_embed_comments.py --config config/embed_comments.yaml
+python scripts/run_embed_docs.py --config config/embed_docs.yaml
 ```
 
-**Step 8 — Embed documentation**
+### 5️⃣ Build hybrid retrieval indexes (FAISS + BM25)
 ```bash
-python scripts/run_embed_docs.py --config config/embed_docs.yaml
+python scripts/run_build_hybrid_indexes.py --config config/build_indexes.yaml --sources docs tickets
+```
+
+If you also want `comments`, add it to `--sources` (it can require significant RAM).
+
+### 6️⃣ Run the interactive demos
+**Hybrid search (retrieval-only):**
+```bash
+python scripts/demo_hybrid_search.py --interactive
+```
+
+**RAG (retrieval + LLM with citations):**
+```bash
+python scripts/demo_rag.py --interactive --sources docs tickets
 ```
 
 ---
 
 ## 📦 Outputs / Salidas principales
 
+Exact filenames and locations are config-driven (see `config/*.yaml`). Typical outputs:
+
 **Cleaned datasets**
-- `tickets_clean.csv`
-- `comments_clean.csv`
+- `data/processed/tickets_clean.csv`
+- `data/processed/comments_clean.csv`
 
 **Deduplication**
-- `tickets_deduped.csv`
-- `comments_deduped.csv`
-- similarity reports, removed pairs
+- `results/dedup/tickets_clean_deduped.csv`
+- `results/dedup/comments_clean_deduped.csv`
 
-**Narrative construction**
-- `tickets_narratives.csv`
-- `comments_narrative.csv`
-- `tickets_hybrid_final.csv`
+**Narratives**
+- `results/narratives/tickets_narratives.csv`
+- `results/narratives/comments_narratives.csv`
+- `results/tickets_hybrid_final.csv`
 
 **Embeddings**
-- `ticket_embeddings.npy`
-- `comment_embeddings.npy`
-- `docs_embeddings.npy`
-- `*.json` metadata files (model, dim, run id, timestamp)
+- `results/embeddings/ticket_embeddings.npy`, `results/embeddings/comment_embeddings.npy`, `results/embeddings/doc_embeddings.npy`
+- `results/embeddings/*_records_metadata.csv`
+
+**Hybrid indexes**
+- `results/indexes/*_dense.index` (FAISS)
+- `results/indexes/*_sparse.pkl` (BM25)
+- `results/indexes/*_metadata.parquet`
 
 ---
 
@@ -206,15 +236,24 @@ python scripts/run_embed_docs.py --config config/embed_docs.yaml
 
 ---
 
+## 📚 More Docs
+
+- `PIPELINE_USAGE.md` - pipeline step-by-step
+- `README_HYBRID_RETRIEVAL.md` - hybrid retrieval details
+- `README_RAG.md` - RAG pipeline usage and prompt types
+- `docs/ANONYMIZATION.md` - GDPR anonymization system
+
+---
+
 ## 📊 Results / Métricas
 
 *(Replace with your metrics once available.)*
 
 Example placeholders:
 - 95%+ deduplication precision
-- Reduced narrative noise by 40% after GDPR cleaning
-- Improved classification accuracy from 68% → 82%
-- 10× faster retrieval using FAISS GPU indexes
+- Reduced narrative noise after GDPR cleaning
+- Improved classification accuracy
+- Faster retrieval using hybrid indexes
 
 ---
 
