@@ -1,0 +1,93 @@
+run_name: "rag_pipeline_v1"
+
+# LLM Configuration
+llm:
+  # Provider: openai, anthropic, or local
+  provider: "openai"
+
+  # Model name
+  # OpenAI: gpt-4o, gpt-4o-mini, gpt-4-turbo
+  # Anthropic: claude-3-5-sonnet-20241022, claude-3-opus-20240229
+  # Local: path to huggingface model
+  model: "gpt-4o-mini"
+
+  # Generation parameters
+  temperature: 0.1  # Low for factual answers
+  max_tokens: 1000
+  streaming: false
+  timeout: 60  # seconds
+
+  # API keys (optional - will use environment variables if not set)
+  # api_key: ""
+
+# Hybrid Search Configuration
+search:
+  # Number of results to retrieve
+  top_k: 10
+
+  # Sources to search (comments excluded by default due to memory usage)
+  sources:
+    - docs
+    - tickets
+    # - comments  # Uncomment if you have enough RAM (requires ~4GB+ for comments alone)
+
+  # Fusion method: rrf, weighted, or linear
+  fusion_method: "rrf"
+
+  # Weights for weighted/linear fusion
+  dense_weight: 0.7
+  sparse_weight: 0.3
+
+  # RRF parameter
+  rrf_k: 60
+
+  # Candidates to retrieve from each method before fusion
+  dense_top_k: 20
+  sparse_top_k: 20
+
+  # Enable optimizations
+  enable_reranking: true
+  enable_context: true
+  enable_cache: true
+
+# Context Building Configuration
+context:
+  # Maximum chunks to include in context
+  max_chunks: 5
+
+  # Maximum characters per chunk
+  max_chars_per_chunk: 500
+
+  # Include metadata in context
+  include_metadata: true
+
+  # Include relevance scores
+  include_scores: false
+
+  # Add chunk numbers
+  add_chunk_numbers: true
+
+  # Separator between chunks
+  separator: "\n\n---\n\n"
+
+# Prompt Configuration
+prompts:
+  # Default prompt type: general, technical_support, troubleshooting, how_to, explanation
+  default_prompt_type: "technical_support"
+
+  # Auto-select prompt based on query keywords
+  auto_select_prompt: true
+
+  # Include source citations in response
+  include_citations: true
+
+  # Minimum chunks needed to generate answer
+  min_context_chunks: 1
+
+# Paths
+paths:
+  index_dir: "results/indexes"
+
+# Logging
+logging:
+  level: "INFO"
