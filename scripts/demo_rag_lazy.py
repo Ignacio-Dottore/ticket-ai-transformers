@@ -137,6 +137,10 @@ def interactive_mode_lazy(pipeline: RAGPipeline, index_dir: Path):
 
 
 def main():
+    # Load environment variables from .env file
+    from dotenv import load_dotenv
+    load_dotenv()
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--interactive", "-i", action="store_true", default=True)
     parser.add_argument("--index-dir", type=Path, default=Path("results/indexes"))

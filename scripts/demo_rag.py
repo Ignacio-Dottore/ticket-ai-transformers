@@ -170,6 +170,10 @@ def interactive_mode(pipeline: RAGPipeline, stream: bool = False):
 
 
 def main():
+    # Load environment variables from .env file
+    from dotenv import load_dotenv
+    load_dotenv()
+
     parser = argparse.ArgumentParser(
         description="RAG pipeline demo for TicketAI"
     )
