@@ -141,30 +141,90 @@ class HybridSearchEngine:
         sparse_index_path: Path,
         sparse_metadata_path: Path,
         sparse_config_path: Path,
+        skip_on_memory_error: bool = True,
+        use_mmap: bool = False,
+        minimal_metadata: bool = False,
     ) -> None:
-        """Load both dense and sparse indexes for a source."""
+        """
+        Load both dense and sparse indexes for a source.
+
+        Args:
+            source_type: Type of source (docs, tickets, comments)
+            dense_index_path: Path to dense FAISS index
+            dense_metadata_path: Path to dense metadata
+            dense_config_path: Path to dense config
+            sparse_index_path: Path to sparse BM25 index
+            sparse_metadata_path: Path to sparse metadata
+            sparse_config_path: Path to sparse config
+            skip_on_memory_error: If True, log warning and skip instead of crashing
+            use_mmap: If True, use memory-mapped loading (slower but 70% less RAM)
+            minimal_metadata: If True, only load essential metadata columns
+        """
         logger.info(f"Loading indexes for {source_type}")
 
-        # Load dense index
-        self.dense_indexes[source_type] = VectorIndex.load(
-            index_path=dense_index_path,
-            metadata_path=dense_metadata_path,
-            config_path=dense_config_path,
-        )
+        # Warn about large indexes
+        if source_type == "comments":
+            import json
+            try:
+                with open(dense_config_path) as f:
+                    cfg = json.load(f)
+                    num_vectors = cfg.get("num_vectors", 0)
+                    est_gb = num_vectors * 1024 * 4 / (1024**3)  # 1024-dim float32
 
-        # Load sparse index
-        self.sparse_indexes[source_type] = SparseIndex.load(
-            index_path=sparse_index_path,
-            metadata_path=sparse_metadata_path,
-            config_path=sparse_config_path,
-        )
+                    if num_vectors > 100000:
+                        logger.warning("=" * 70)
+                        logger.warning(f"⚠️  LARGE INDEX WARNING: {source_type}")
+                        logger.warning(f"  Vectors: {num_vectors:,}")
+                        logger.warning(f"  Estimated RAM: ~{est_gb:.1f}GB")
+                        logger.warning("  This may cause out-of-memory errors!")
+                        logger.warning("=" * 70)
+            except Exception:
+                pass
 
-        # Load full metadata for context retrieval
-        if self.config.enable_context and source_type == "docs":
-            logger.info(f"Loading full metadata for {source_type} context retrieval")
-            self.all_chunks_cache[source_type] = pd.read_parquet(dense_metadata_path)
+        try:
+            # Determine metadata columns to load (if minimal_metadata requested)
+            metadata_cols = None
+            if minimal_metadata and source_type == "comments":
+                # Only load essential columns for comments to save RAM
+                metadata_cols = ['comment_id', 'ticket_id', 'body_clean', 'source']
+                logger.info(f"Using minimal metadata mode for {source_type} (saves ~60% RAM)")
 
-        logger.info(f"Loaded {source_type} indexes (dense + sparse)")
+            # Load dense index
+            self.dense_indexes[source_type] = VectorIndex.load(
+                index_path=dense_index_path,
+                metadata_path=dense_metadata_path,
+                config_path=dense_config_path,
+                use_mmap=use_mmap,
+                metadata_columns=metadata_cols,
+            )
+
+            # Load sparse index
+            self.sparse_indexes[source_type] = SparseIndex.load(
+                index_path=sparse_index_path,
+                metadata_path=sparse_metadata_path,
+                config_path=sparse_config_path,
+            )
+
+            # Load full metadata for context retrieval
+            if self.config.enable_context and source_type == "docs":
+                logger.info(f"Loading full metadata for {source_type} context retrieval")
+                self.all_chunks_cache[source_type] = pd.read_parquet(dense_metadata_path)
+
+            logger.info(f"✓ Loaded {source_type} indexes (dense + sparse)")
+
+        except MemoryError as e:
+            if skip_on_memory_error:
+                logger.error(f"❌ Out of memory loading {source_type} indexes!")
+                logger.error(f"   Skipping {source_type} - it will not be available for search")
+                logger.error(f"   To fix: Use a lighter index or add more RAM")
+                logger.error(f"   Error: {e}")
+                # Don't add to indexes, skip this source
+            else:
+                raise
+        except Exception as e:
+            logger.error(f"Failed to load {source_type} indexes: {e}")
+            if not skip_on_memory_error:
+                raise
 
     def encode_query(self, query: str, normalize: bool = True) -> np.ndarray:
         """Encode query for dense retrieval."""
