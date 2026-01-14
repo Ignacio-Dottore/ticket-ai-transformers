@@ -85,6 +85,7 @@ class RAGPipeline:
         self,
         index_dir: Path = Path("results/indexes"),
         sources: Optional[list[str]] = None,
+        low_memory_mode: bool = False,
     ) -> None:
         """
         Load hybrid search indexes.
@@ -92,15 +93,24 @@ class RAGPipeline:
         Args:
             index_dir: Directory containing index files
             sources: List of sources to load (default: all)
+            low_memory_mode: If True, use memory-efficient loading for large indexes
+                           (mmap + minimal metadata for comments)
         """
         sources = sources or self.config.hybrid_config.sources
 
         logger.info("Loading embedding model...")
         self.search_engine.load_model()
 
+        if low_memory_mode:
+            logger.info("🔧 Low memory mode enabled - using efficient loading for large indexes")
+
         logger.info(f"Loading indexes for sources: {sources}")
         for source in sources:
             try:
+                # Use memory-efficient loading for comments in low_memory_mode
+                use_mmap = low_memory_mode and source == "comments"
+                minimal_meta = low_memory_mode and source == "comments"
+
                 self.search_engine.load_indexes(
                     source_type=source,
                     dense_index_path=index_dir / f"{source}_dense.index",
@@ -109,6 +119,8 @@ class RAGPipeline:
                     sparse_index_path=index_dir / f"{source}_sparse.pkl",
                     sparse_metadata_path=index_dir / f"{source}_sparse_metadata.parquet",
                     sparse_config_path=index_dir / f"{source}_sparse_config.json",
+                    use_mmap=use_mmap,
+                    minimal_metadata=minimal_meta,
                 )
             except Exception as e:
                 logger.warning(f"Failed to load indexes for {source}: {e}")
