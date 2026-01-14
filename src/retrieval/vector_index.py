@@ -245,8 +245,22 @@ class VectorIndex:
         index_path: Path,
         metadata_path: Path,
         config_path: Path,
+        use_mmap: bool = False,
+        metadata_columns: Optional[list[str]] = None,
     ) -> "VectorIndex":
-        """Load index, metadata, and config from disk."""
+        """
+        Load index, metadata, and config from disk.
+
+        Args:
+            index_path: Path to FAISS index file
+            metadata_path: Path to metadata parquet
+            config_path: Path to config JSON
+            use_mmap: If True, use memory-mapped loading (slower but less RAM)
+            metadata_columns: If provided, only load these metadata columns (saves RAM)
+
+        Returns:
+            Loaded VectorIndex instance
+        """
         if not FAISS_AVAILABLE:
             raise ImportError("FAISS is required. Install with: pip install faiss-cpu")
 
@@ -269,10 +283,21 @@ class VectorIndex:
         vector_index = cls(dimension=dimension, config=index_config)
 
         # Load index
-        vector_index.index = faiss.read_index(str(index_path))
+        if use_mmap:
+            # Memory-mapped loading: slower search but much less RAM
+            logger.info("Loading index with memory mapping (lower RAM usage)")
+            io_flags = faiss.IO_FLAG_MMAP | faiss.IO_FLAG_READ_ONLY
+            vector_index.index = faiss.read_index(str(index_path), io_flags)
+        else:
+            vector_index.index = faiss.read_index(str(index_path))
 
-        # Load metadata
-        vector_index.metadata = pd.read_parquet(metadata_path)
+        # Load metadata (optionally with column filtering)
+        if metadata_columns:
+            logger.info(f"Loading only {len(metadata_columns)} metadata columns")
+            vector_index.metadata = pd.read_parquet(metadata_path, columns=metadata_columns)
+        else:
+            vector_index.metadata = pd.read_parquet(metadata_path)
+
         vector_index.source_type = config_dict.get("source_type")
 
         # Move to GPU if requested
