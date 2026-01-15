@@ -1,0 +1,273 @@
+"""
+TicketAI Streamlit UI
+
+Interactive interface for ticket triage using the FastAPI backend.
+"""
+
+import streamlit as st
+import requests
+import json
+import os
+
+# Configuration
+API_URL = "http://localhost:8001"
+
+# Password protection (set in .env file: STREAMLIT_PASSWORD=your_secret_password)
+APP_PASSWORD = os.getenv("STREAMLIT_PASSWORD", "")
+
+st.set_page_config(
+    page_title="TicketAI - Ticket Triage",
+    page_icon="🎫",
+    layout="wide",
+)
+
+
+# ============== Password Protection ==============
+def check_password():
+    """Simple password protection."""
+    if not APP_PASSWORD:
+        return True  # No password set, allow access
+
+    if "authenticated" not in st.session_state:
+        st.session_state.authenticated = False
+
+    if st.session_state.authenticated:
+        return True
+
+    st.title("🔐 Login Required")
+    password = st.text_input("Password", type="password")
+
+    if st.button("Login"):
+        if password == APP_PASSWORD:
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("Incorrect password")
+
+    return False
+
+
+# Check password before showing app
+if not check_password():
+    st.stop()
+
+
+def check_api_health():
+    """Check if the API is running."""
+    try:
+        response = requests.get(f"{API_URL}/health", timeout=5)
+        return response.json()
+    except Exception:
+        return None
+
+
+def triage_ticket(summary: str, description: str, quick: bool = False):
+    """Call the triage API."""
+    endpoint = "/triage/quick" if quick else "/triage"
+    try:
+        response = requests.post(
+            f"{API_URL}{endpoint}",
+            json={
+                "summary": summary,
+                "description": description,
+                "include_reasoning": not quick,
+            },
+            timeout=30,
+        )
+        return response.json()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def search_similar(query: str, top_k: int = 5):
+    """Search for similar tickets."""
+    try:
+        response = requests.post(
+            f"{API_URL}/search",
+            json={"query": query, "top_k": top_k},
+            timeout=30,
+        )
+        return response.json()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# Header
+st.title("🎫 TicketAI - Intelligent Ticket Triage")
+
+# Check API status
+health = check_api_health()
+if health and health.get("status") == "ok":
+    st.success("API Connected", icon="✅")
+else:
+    st.error("API not available. Make sure the FastAPI server is running on port 8001.")
+    st.code("uvicorn src.api.main:app --reload --port 8001")
+    st.stop()
+
+# Sidebar
+with st.sidebar:
+    st.header("Settings")
+
+    mode = st.radio(
+        "Triage Mode",
+        ["Full Analysis", "Quick (ML only)"],
+        help="Full: ML + RAG + LLM (~2s) | Quick: ML only (~50ms)"
+    )
+
+    st.divider()
+
+    st.header("API Status")
+    if health:
+        models = health.get("models_loaded", {})
+        st.write(f"Priority Model: {'✅' if models.get('priority') else '❌'}")
+        st.write(f"Escalation Model: {'✅' if models.get('escalation') else '❌'}")
+        st.write(f"RAG Pipeline: {'✅' if health.get('rag_loaded') else '❌'}")
+
+# Main content - Tabs
+tab1, tab2 = st.tabs(["🎫 Triage Ticket", "🔍 Search Similar"])
+
+# Tab 1: Triage
+with tab1:
+    col1, col2 = st.columns([1, 1])
+
+    with col1:
+        st.subheader("Enter Ticket Details")
+
+        summary = st.text_input(
+            "Summary",
+            placeholder="e.g., Cannot login to application",
+        )
+
+        description = st.text_area(
+            "Description",
+            placeholder="Detailed description of the issue...",
+            height=150,
+        )
+
+        if st.button("🚀 Analyze Ticket", type="primary", disabled=not summary):
+            with st.spinner("Analyzing ticket..."):
+                result = triage_ticket(
+                    summary=summary,
+                    description=description,
+                    quick=(mode == "Quick (ML only)")
+                )
+                st.session_state.triage_result = result
+
+    with col2:
+        st.subheader("Triage Results")
+
+        if "triage_result" in st.session_state:
+            result = st.session_state.triage_result
+
+            if "error" in result:
+                st.error(f"Error: {result['error']}")
+            else:
+                # Priority
+                priority = result.get("priority", result.get("priority", "N/A"))
+                if isinstance(priority, dict):
+                    priority_label = priority.get("label", "N/A")
+                    priority_conf = priority.get("confidence", 0)
+                else:
+                    priority_label = priority
+                    priority_conf = result.get("priority_confidence", 0)
+
+                priority_colors = {"high": "🔴", "medium": "🟡", "low": "🟢"}
+                priority_emoji = priority_colors.get(priority_label.lower(), "⚪")
+
+                # Escalation
+                if "escalation" in result:
+                    escalation = result["escalation"]
+                    should_escalate = escalation.get("should_escalate", False)
+                    escalate_team = escalation.get("team", "N/A")
+                    escalate_conf = escalation.get("confidence", 0)
+                else:
+                    should_escalate = result.get("should_escalate", False)
+                    escalate_team = result.get("escalate_to", "N/A")
+                    escalate_conf = result.get("escalate_confidence", 0)
+
+                # Display metrics
+                m1, m2 = st.columns(2)
+                with m1:
+                    st.metric(
+                        "Priority",
+                        f"{priority_emoji} {priority_label.upper()}",
+                        f"{priority_conf:.1%} confidence"
+                    )
+                with m2:
+                    if should_escalate:
+                        st.metric(
+                            "Escalation",
+                            f"⬆️ {escalate_team}",
+                            f"{escalate_conf:.1%} confidence"
+                        )
+                    else:
+                        st.metric(
+                            "Escalation",
+                            "✅ No escalation",
+                            f"{escalate_conf:.1%} confidence"
+                        )
+
+                # Processing time
+                proc_time = result.get("processing_time_ms", 0)
+                st.caption(f"⏱️ Processed in {proc_time:.0f}ms")
+
+                # Full analysis results
+                if mode == "Full Analysis":
+                    # Similar tickets
+                    num_similar = result.get("num_similar_tickets", 0)
+                    if num_similar > 0:
+                        st.divider()
+                        st.write(f"📎 Found **{num_similar}** similar tickets")
+
+                    # AI Reasoning
+                    reasoning = result.get("reasoning")
+                    if reasoning:
+                        st.divider()
+                        st.subheader("🤖 AI Analysis")
+                        st.markdown(reasoning)
+
+                    # Recommended Actions
+                    actions = result.get("recommended_actions")
+                    if actions:
+                        st.divider()
+                        st.subheader("📋 Recommended Actions")
+                        for i, action in enumerate(actions, 1):
+                            st.write(f"{i}. {action}")
+
+# Tab 2: Search
+with tab2:
+    st.subheader("Search Similar Tickets")
+
+    search_col1, search_col2 = st.columns([2, 1])
+
+    with search_col1:
+        search_query = st.text_input(
+            "Search Query",
+            placeholder="e.g., login error 500",
+        )
+
+    with search_col2:
+        top_k = st.slider("Results", 1, 20, 5)
+
+    if st.button("🔍 Search", disabled=not search_query):
+        with st.spinner("Searching..."):
+            results = search_similar(search_query, top_k)
+            st.session_state.search_results = results
+
+    if "search_results" in st.session_state:
+        results = st.session_state.search_results
+
+        if "error" in results:
+            st.error(f"Error: {results['error']}")
+        else:
+            st.write(f"Found **{results.get('count', 0)}** results")
+
+            for i, item in enumerate(results.get("results", []), 1):
+                with st.expander(f"#{i} - {item.get('source', 'unknown')} (score: {item.get('score', 0):.3f})"):
+                    st.write(f"**ID:** {item.get('id', 'N/A')}")
+                    st.write(f"**Preview:** {item.get('text_preview', 'N/A')}")
+
+                    # Show metadata
+                    meta = item.get("metadata", {})
+                    if meta:
+                        st.json(meta)
