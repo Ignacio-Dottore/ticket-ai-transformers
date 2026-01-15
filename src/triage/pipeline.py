@@ -22,7 +22,8 @@ from .response import TriageResult, PriorityPrediction, EscalationPrediction
 from .prompts import (
     create_triage_analysis_prompt,
     format_similar_tickets_context,
-    extract_actions_from_response,
+    parse_triage_json,
+    TriageAnalysisOutput,
 )
 
 
@@ -319,19 +320,20 @@ class TicketTriageSystem:
         escalation_result: EscalationPrediction,
         similar_tickets,
     ) -> tuple[str, Optional[list[str]]]:
-        """Generate LLM analysis and extract actions."""
+        """Generate LLM analysis and extract actions using structured JSON output."""
         if self.rag_pipeline is None:
             return "LLM analysis not available (RAG pipeline not loaded)", None
 
-        # Format similar tickets context
+        # Format similar tickets context with injection defense
         similar_context = None
         if similar_tickets is not None:
             similar_context = format_similar_tickets_context(
                 similar_tickets,
-                max_tickets=3  # Use top 3 for LLM context
+                max_tickets=3,  # Use top 3 for LLM context
+                max_chunk_length=350,  # More context for better analysis
             )
 
-        # Create prompt
+        # Create prompt (now expects JSON response)
         prompt = create_triage_analysis_prompt(
             summary=summary,
             description=description,
@@ -347,16 +349,50 @@ class TicketTriageSystem:
         try:
             response = self.rag_pipeline.llm_client.generate(prompt)
 
-            # Extract actions if enabled
+            # Parse JSON response (robust, never raises)
+            parsed: TriageAnalysisOutput = parse_triage_json(response)
+
+            # Build human-readable reasoning from parsed output
+            reasoning = self._build_reasoning_from_parsed(parsed)
+
+            # Extract actions from parsed output
             actions = None
             if self.config.extract_actions:
-                actions = extract_actions_from_response(response)
+                actions = parsed.recommended_actions if parsed.recommended_actions else None
 
-            return response, actions
+            return reasoning, actions
 
         except Exception as e:
             logger.error(f"Error generating LLM analysis: {e}")
             return f"Error generating analysis: {e}", None
+
+    def _build_reasoning_from_parsed(self, parsed: TriageAnalysisOutput) -> str:
+        """Build human-readable reasoning from parsed JSON output."""
+        parts = []
+
+        # Add human summary first (in ticket language)
+        if parsed.human_summary:
+            parts.append(parsed.human_summary)
+
+        # Add priority reasoning
+        if parsed.priority_reason:
+            priority_label = "Priority" if parsed.language == "en" else "Prioridad"
+            agree_text = ("Agree" if parsed.language == "en" else "De acuerdo") if parsed.agree_priority else ("Disagree" if parsed.language == "en" else "En desacuerdo")
+            parts.append(f"\n**{priority_label}** ({agree_text}): {parsed.priority_reason}")
+
+        # Add escalation reasoning
+        if parsed.escalation_reason:
+            escalation_label = "Escalation" if parsed.language == "en" else "Escalación"
+            agree_text = ("Agree" if parsed.language == "en" else "De acuerdo") if parsed.agree_escalation else ("Disagree" if parsed.language == "en" else "En desacuerdo")
+            parts.append(f"\n**{escalation_label}** ({agree_text}): {parsed.escalation_reason}")
+
+        # Add missing info questions if any
+        if parsed.missing_info_questions:
+            questions_label = "Missing Information" if parsed.language == "en" else "Información Faltante"
+            questions_text = "\n".join(f"- {q}" for q in parsed.missing_info_questions)
+            parts.append(f"\n**{questions_label}:**\n{questions_text}")
+
+        return "\n".join(parts) if parts else "Analysis completed."
 
     def get_model_metrics(self) -> dict:
         """
