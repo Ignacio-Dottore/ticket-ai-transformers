@@ -1,0 +1,3 @@
+"""
+TicketAI FastAPI REST API
+"""
