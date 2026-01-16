@@ -37,6 +37,9 @@ logs/*
 *.parquet
 *.h5
 
+# Keep demo data (examples folder is not ignored)
+!examples/demo_data/*.csv
+
 # ===============================
 # Model files (too large for git)
 # ===============================
@@ -48,5 +51,6 @@ models/
 # ===============================
 .DS_Store
 .vscode/
+.claude/
 # Secrets
 .env

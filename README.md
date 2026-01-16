@@ -17,7 +17,37 @@ Developed as part of my Master's Thesis at Universidad Austral, expanded into a 
 
 ## Quick Start
 
-### Option 1: Local Development
+### Option 1: Try with Demo Data (Recommended for Testing)
+
+```bash
+# 1. Setup environment
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 2. Configure API keys
+cp .env.example .env
+# Edit .env with your OPENAI_API_KEY (required for full triage, optional for quick triage)
+
+# 3. Setup demo data (30 realistic IT support tickets)
+export PYTHONPATH=.
+python scripts/setup_demo.py
+
+# 4. Start the API
+uvicorn src.api.main:app --reload --port 8001
+
+# 5. Start the UI (new terminal)
+streamlit run src/ui/app.py --server.port 8501
+```
+
+The demo data includes 30 realistic IT support tickets with comments, covering scenarios like:
+- Login/authentication issues
+- Database connection problems
+- Payment processing failures
+- Performance issues
+- Feature requests
+
+### Option 2: Local Development (Your Own Data)
 
 ```bash
 # 1. Setup environment
@@ -29,15 +59,17 @@ pip install -r requirements.txt
 cp .env.example .env
 # Edit .env with your OPENAI_API_KEY
 
-# 3. Start the API
+# 3. Process your data (see Data Pipeline section below)
+
+# 4. Start the API
 export PYTHONPATH=.
 uvicorn src.api.main:app --reload --port 8001
 
-# 4. Start the UI (new terminal)
+# 5. Start the UI (new terminal)
 streamlit run src/ui/app.py --server.port 8501
 ```
 
-### Option 2: Docker
+### Option 3: Docker
 
 ```bash
 # Build and run
@@ -226,10 +258,26 @@ python scripts/escalation_predictor.py train \
 TicketAI includes enterprise-grade anonymization:
 
 - **Microsoft Presidio** for NER (English + Spanish)
-- **Jira-specific patterns**: @mentions, emails, IPs
+- **Jira-specific patterns**: @mentions, emails, IPs, DNI/NIE
 - **Deterministic tokens**: `PERSON_0001`, `EMAIL_0023`
 - **Persistent mapping** across runs
 - **Post-anonymization validation**
+
+### Anonymization Example
+
+**Before (raw ticket):**
+```
+User ana.garcia@empresa-demo.com reports 500 error when logging in.
+Contact: +34 612 345 678. Reported by [~mgarcia]. DNI: 12345678Z
+```
+
+**After (anonymized):**
+```
+User EMAIL_0001 reports 500 error when logging in.
+Contact: PHONE_0001. Reported by JIRA_USER_0001. DNI: SPANISH_ID_0001
+```
+
+The demo data in `examples/demo_data/` includes fake PII to demonstrate this feature.
 
 ---
 
@@ -243,6 +291,60 @@ OPENAI_API_KEY=sk-your-key-here
 
 # Optional: Password protect the UI
 STREAMLIT_PASSWORD=your_secret_password
+```
+
+---
+
+## Demo Data
+
+TicketAI includes demo data for testing without needing your own Jira export.
+
+### Setup Demo Data
+
+```bash
+# Full setup (generates embeddings, builds indexes)
+python scripts/setup_demo.py
+
+# Options:
+python scripts/setup_demo.py --cpu-only       # Force CPU for embedding generation
+python scripts/setup_demo.py --skip-embeddings # Skip if embeddings already exist
+python scripts/setup_demo.py --quick          # Skip anonymization for faster setup
+```
+
+### Demo Data Contents
+
+Located in `examples/demo_data/`:
+
+| File | Records | Description |
+|------|---------|-------------|
+| `tickets_demo.csv` | 30 | IT support tickets with priority, status, descriptions |
+| `comments_demo.csv` | 30 | Comments linked to tickets with resolution details |
+
+**Ticket Clusters (for meaningful retrieval):**
+- 🔐 **Authentication/SSO** (6 tickets): Login errors, SSO tokens, 2FA issues
+- 📄 **PDF Export** (6 tickets): Timeouts, blank pages, crashes
+- 🗄️ **Database** (6 tickets): Connection pools, deadlocks, replication
+- 💳 **Payments** (6 tickets): Gateway timeouts, refunds, webhooks
+- ✨ **Features** (6 tickets): Dark mode, localization, bulk import
+
+**Fake PII for anonymization testing:**
+- Emails: `ana.garcia@empresa-demo.com`, `carmen.diaz@finance-dept.es`
+- Phones: `+34 612 345 678`, `+34 698 765 432`
+- Spanish IDs: `12345678Z` (DNI), `X1234567L` (NIE)
+- Jira mentions: `[~mgarcia]`, `@soporte_n2`
+
+### Test the API
+
+```bash
+# Quick triage (ML predictions only, no OpenAI key needed)
+curl -X POST http://localhost:8001/triage/quick \
+  -H "Content-Type: application/json" \
+  -d '{"summary": "Cannot login to application", "description": "User gets 500 error"}'
+
+# Search similar tickets
+curl -X POST http://localhost:8001/search \
+  -H "Content-Type: application/json" \
+  -d '{"query": "database connection timeout", "top_k": 5}'
 ```
 
 ---
