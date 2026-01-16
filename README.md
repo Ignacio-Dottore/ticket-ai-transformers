@@ -2,7 +2,7 @@
 
 ## Overview
 
-TicketAI is an AI Engineering project that automates support-ticket classification, prioritization, and resolution assistance using NLP and Transformer models (BGE-M3, DistilBERT).
+TicketAI is an AI Engineering project that automates support-ticket classification, prioritization, and resolution assistance using NLP and Transformer models (BGE-M3, E5-base for dedup, MiniLM cross-encoder for re-ranking).
 
 **Key Features:**
 - **ML Predictions**: Priority classification (high/medium/low) and escalation prediction
@@ -155,7 +155,7 @@ TicketAI/
 | **LLM** | OpenAI GPT-4o-mini (configurable) |
 | **API** | FastAPI, Pydantic |
 | **UI** | Streamlit |
-| **Data** | Pandas, NumPy, Polars |
+| **Data** | Pandas, NumPy |
 | **Anonymization** | Microsoft Presidio |
 | **Deployment** | Docker, docker-compose |
 
