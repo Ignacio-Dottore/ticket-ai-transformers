@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).parent.parent
 DEMO_DATA_DIR = PROJECT_ROOT / "examples" / "demo_data"
-RESULTS_DIR = PROJECT_ROOT / "results"
+RESULTS_DIR = PROJECT_ROOT / "examples" / "demo_results"
 NARRATIVES_DIR = RESULTS_DIR / "narratives"
 EMBEDDINGS_DIR = RESULTS_DIR / "embeddings"
 INDEXES_DIR = RESULTS_DIR / "indexes"
@@ -162,6 +162,22 @@ def prepare_narratives(tickets: pd.DataFrame, comments: pd.DataFrame, quick: boo
         tickets_hybrid["description"].fillna("") + " " +
         tickets_hybrid["all_comments"].fillna("")
     ).apply(normalize_text)
+
+    # Add synthetic escalation labels for demo training if missing
+    if "escalate_to_key" not in tickets_hybrid.columns:
+        def _demo_escalation_label(row):
+            try:
+                ticket_id = int(row.get("id", 0))
+            except Exception:
+                ticket_id = int(row.name) + 1
+            mod = ticket_id % 3
+            if mod == 0:
+                return "not_escalated"
+            return "team_alpha" if mod == 1 else "team_beta"
+
+        tickets_hybrid["escalate_to_key"] = tickets_hybrid.apply(
+            _demo_escalation_label, axis=1
+        )
 
     # Save narratives (columns needed for embedding)
     narratives_path = NARRATIVES_DIR / "tickets_narratives.csv"
@@ -383,7 +399,7 @@ def main():
     logger.info('       -H "Content-Type: application/json" \\')
     logger.info('       -d \'{"summary": "Cannot login", "description": "500 error"}\'')
     logger.info("")
-    logger.info("Demo data contains 30 realistic IT support tickets with comments.")
+    logger.info("Demo data contains 60 realistic IT support tickets in english and spanish with comments.")
     logger.info("=" * 70)
 
 
