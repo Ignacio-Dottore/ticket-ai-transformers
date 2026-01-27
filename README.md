@@ -80,6 +80,10 @@ docker-compose up --build
 # - UI:  http://localhost:8501
 ```
 
+**CUDA wheels note (PyTorch):** `requirements.txt` pins CUDA builds (`torch==2.6.0+cu124`, etc.). The default PyPI index does **not** host these wheels. This repo’s Docker build adds the PyTorch CUDA index for you, but for **local installs** you must either:
+- add the PyTorch CUDA index, e.g. `pip install --extra-index-url https://download.pytorch.org/whl/cu124 -r requirements.txt`, or
+- switch to CPU wheels (`torch==2.6.0`, `torchvision==0.21.0`, `torchaudio==2.6.0`) if you don’t need GPU.
+
 ---
 
 ## API Endpoints
@@ -97,6 +101,7 @@ docker-compose up --build
 ```bash
 curl -X POST http://localhost:8001/triage \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: ticketai-dev-key-2025" \
   -d '{"summary": "Cannot login to application", "description": "User gets 500 error"}'
 ```
 
@@ -291,7 +296,69 @@ OPENAI_API_KEY=sk-your-key-here
 
 # Optional: Password protect the UI
 STREAMLIT_PASSWORD=your_secret_password
+
+# API Authentication (see section below)
+API_KEYS=ticketai-dev-key-2025
+AUTH_DISABLED=true
 ```
+
+---
+
+## API Authentication
+
+The API uses header-based API key authentication. All endpoints except `/` and `/health` require a valid `X-API-Key` header.
+
+### Setting API Keys
+
+Add one or more comma-separated keys to your `.env` file:
+
+```bash
+# Single key
+API_KEYS=my-secret-key
+
+# Multiple keys
+API_KEYS=key-for-frontend,key-for-ci,key-for-partner
+```
+
+If `API_KEYS` is not set, a default demo key (`ticketai-dev-key-2025`) is used automatically.
+
+### Example Requests
+
+```bash
+# With API key
+curl -X POST http://localhost:8001/triage/quick \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: ticketai-dev-key-2025" \
+  -d '{"summary": "Cannot login to application", "description": "User gets 500 error"}'
+
+# Health check (no key required)
+curl http://localhost:8001/health
+```
+
+### Disabling Auth for Local Development
+
+Set `AUTH_DISABLED=true` in your `.env` file to skip all API key checks:
+
+```bash
+AUTH_DISABLED=true
+```
+
+This is enabled by default in the `.env.example` template for convenience during local development.
+
+### Streamlit UI
+
+If auth is enabled, set the `TICKETAI_API_KEY` environment variable so the Streamlit UI can authenticate with the API:
+
+```bash
+TICKETAI_API_KEY=ticketai-dev-key-2025
+```
+
+### Demo / Reviewers
+
+For demos and reviewers:
+- Keep auth enabled with a demo key: `API_KEYS=ticketai-dev-key-2025`
+- Set `TICKETAI_API_KEY` in `.env` so the UI can call the API
+- For full LLM output, reviewers should add their own `OPENAI_API_KEY`; otherwise use **Quick (ML only)** mode
 
 ---
 
@@ -339,11 +406,13 @@ Located in `examples/demo_data/`:
 # Quick triage (ML predictions only, no OpenAI key needed)
 curl -X POST http://localhost:8001/triage/quick \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: ticketai-dev-key-2025" \
   -d '{"summary": "Cannot login to application", "description": "User gets 500 error"}'
 
 # Search similar tickets
 curl -X POST http://localhost:8001/search \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: ticketai-dev-key-2025" \
   -d '{"query": "database connection timeout", "top_k": 5}'
 ```
 
