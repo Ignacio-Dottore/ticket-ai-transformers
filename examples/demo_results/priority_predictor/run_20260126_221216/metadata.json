@@ -1,0 +1,76 @@
+{
+  "timestamp_utc": "2026-01-26T22:12:16.460165+00:00",
+  "config": {
+    "input_csv": "examples/demo_results/tickets_hybrid_final.csv",
+    "text_cols": [
+      "summary",
+      "description"
+    ],
+    "label_col": "priority_name",
+    "split": "random",
+    "test_size": 0.2,
+    "random_state": 42,
+    "date_col": null,
+    "vectorizer": "word",
+    "max_features": 200000,
+    "ngram_min": 1,
+    "ngram_max": 2,
+    "min_df": 2,
+    "class_weight": "balanced",
+    "max_iter": 1000,
+    "no_priority_policy": "drop",
+    "collapse_lowest": true,
+    "collapse_highest": true,
+    "unknown_label": "UNKNOWN",
+    "high_threshold": 0.0,
+    "high_fallback": "medium"
+  },
+  "data": {
+    "rows_total": 30,
+    "rows_used": 30,
+    "rows_dropped": 0,
+    "label_counts": {
+      "high": 19,
+      "medium": 7,
+      "low": 4
+    }
+  },
+  "metrics": {
+    "accuracy": 1.0,
+    "f1_macro": 1.0,
+    "f1_weighted": 1.0,
+    "classification_report": {
+      "high": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 4.0
+      },
+      "low": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 1.0
+      },
+      "medium": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 1.0
+      },
+      "accuracy": 1.0,
+      "macro avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 6.0
+      },
+      "weighted avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 6.0
+      }
+    }
+  }
+}

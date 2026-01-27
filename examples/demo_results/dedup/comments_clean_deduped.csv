@@ -1,0 +1,61 @@
+comment_id,ticket_id,body,created_comment,updated_comment,author_name,author_key
+1001,1,Confirmed the issue affects all users in the Madrid office. Called ana.garcia@empresa-demo.com at +34 612 345 678 to verify. Authentication service logs show connection timeouts to the identity provider. Escalating to backend team via @soporte_n2.,2024-01-15T09:45:00+00:00,2024-01-15T09:45:00+00:00,Juan Pérez,jperez
+1002,1,Checked the auth service - found that the OAuth token cache was full. Cleared the cache and restarted the service. User [~mgarcia] confirmed fix. Monitoring for recurrence.,2024-01-15T10:15:00+00:00,2024-01-15T10:15:00+00:00,Maria Garcia,mgarcia
+1003,2,Reviewed SSO logs. Token validation failing for users with DNI starting with 1234xxxx pattern. Issue in identity provider configuration. Contact: carlos.lopez@idp-provider.es,2024-01-15T09:00:00+00:00,2024-01-15T09:00:00+00:00,Maria Garcia,mgarcia
+1004,2,SSO provider confirmed certificate mismatch after their weekend maintenance. New cert deployed. Testing with affected user 12345678Z admin account.,2024-01-15T11:00:00+00:00,2024-01-15T11:00:00+00:00,Carlos López,clopez
+1005,3,Peak hour auth timeouts traced to load balancer misconfiguration. Called roberto.martinez@empresa-demo.com back at +34 698 765 432 with status update.,2024-01-15T10:00:00+00:00,2024-01-15T10:00:00+00:00,David Lee,dlee
+1006,4,SSO redirect loop caused by stale session cookies. User elena.fernandez@acme-corp.es (NIE: X1234567L) confirmed clearing all cookies resolves the issue temporarily.,2024-01-15T08:00:00+00:00,2024-01-15T08:00:00+00:00,Juan Pérez,jperez
+1007,4,Root cause: password change wasn't invalidating old refresh tokens. Deploying fix to force token refresh on password change.,2024-01-15T09:30:00+00:00,2024-01-15T09:30:00+00:00,Juan Pérez,jperez
+1008,6,Twilio API logs show successful delivery but phone +34 655 123 456 may have carrier-level SMS filtering. Asked lucia.gomez@empresa-demo.com to check spam folder.,2024-01-15T08:30:00+00:00,2024-01-15T08:30:00+00:00,Maria Garcia,mgarcia
+1009,6,2FA issue resolved - Spanish carrier was blocking short code messages. Switched to alphanumeric sender ID. All pending codes redelivered.,2024-01-15T11:30:00+00:00,2024-01-15T11:30:00+00:00,Maria Garcia,mgarcia
+1010,7,PDF timeout occurring for reports with >50 pages. marcos.ruiz@empresa-demo.com's report has 127 pages. Server memory spikes to 8GB before timeout.,2024-01-15T07:00:00+00:00,2024-01-15T07:00:00+00:00,John Smith,jsmith
+1011,7,Implemented chunked PDF generation - process 20 pages at a time. Test report now generates in 45 seconds. Deploying to production.,2024-01-15T09:00:00+00:00,2024-01-15T09:00:00+00:00,John Smith,jsmith
+1012,8,Monthly report for carmen.diaz@finance-dept.es taking 15 minutes due to unoptimized chart rendering. Each chart re-queries database instead of caching.,2024-01-15T09:00:00+00:00,2024-01-15T09:00:00+00:00,David Lee,dlee
+1013,8,Added data caching layer for report generation. Same report now completes in 90 seconds. Verified output matches previous version.,2024-01-15T14:00:00+00:00,2024-01-15T14:00:00+00:00,David Lee,dlee
+1014,9,Blank pages caused by CSS page-break rules conflicting with table rendering. Reported by [~anavarro]. Sample from isabel.torres@empresa-demo.com shows pattern.,2024-01-14T10:00:00+00:00,2024-01-14T10:00:00+00:00,Lisa White,lwhite
+1015,10,Chrome PDF download issue isolated to files >10MB. User javier.moreno@empresa-demo.com confirmed Firefox works. Browser bug with Content-Disposition header.,2024-01-14T15:00:00+00:00,2024-01-14T15:00:00+00:00,Tom Wilson,twilson
+1016,10,Workaround deployed: streaming download with explicit content-length. Chrome downloads now complete. Will file upstream bug report.,2024-01-15T07:00:00+00:00,2024-01-15T07:00:00+00:00,Tom Wilson,twilson
+1017,12,Bulk PDF crash due to concurrent memory allocation. alberto.vega@ops-team.com traced to 10 simultaneous 500MB allocations. Need queue system.,2024-01-15T07:00:00+00:00,2024-01-15T07:00:00+00:00,Chris Anderson,canderson
+1018,12,Implemented Redis-based PDF queue with max 3 concurrent jobs. Contacted @soporte_n2 for load testing. Memory stable under peak load.,2024-01-15T10:00:00+00:00,2024-01-15T10:00:00+00:00,Chris Anderson,canderson
+1019,13,Connection pool exhausted confirmed. DBA raquel.herrero@empresa-demo.com increased pool to 100 connections. Monitoring order processing.,2024-01-15T08:00:00+00:00,2024-01-15T08:00:00+00:00,David Lee,dlee
+1020,13,Pool increase helped but found queries holding connections 30+ seconds. Implementing connection timeout of 10 seconds.,2024-01-15T11:30:00+00:00,2024-01-15T11:30:00+00:00,David Lee,dlee
+1021,14,Slow query identified by fernando.lopez@db-admin.es (+34 677 890 123). Missing index on product_sku causing full table scan on 2M rows.,2024-01-14T11:00:00+00:00,2024-01-14T11:00:00+00:00,Maria Garcia,mgarcia
+1022,15,Replication lag caused by large batch job running during peak hours. [~dbateam] rescheduling to 3 AM. Customer sergio.blanco@cliente-premium.com notified.,2024-01-15T07:00:00+00:00,2024-01-15T07:00:00+00:00,Chris Anderson,canderson
+1023,16,Deadlocks from row-level locks on order items table. andrea.gil@empresa-demo.com confirmed 5% rollback rate. Reviewing transaction isolation.,2024-01-14T09:00:00+00:00,2024-01-14T09:00:00+00:00,Tom Wilson,twilson
+1024,18,Data corruption from migration v2.3.1. [~dbadmin] initiated rollback. Affected customer list exported by monica.santos@support.es for manual review.,2024-01-15T06:00:00+00:00,2024-01-15T06:00:00+00:00,David Lee,dlee
+1025,18,Restored 847 records from backup. Running integrity checks. Will notify affected customers via email.,2024-01-15T09:00:00+00:00,2024-01-15T09:00:00+00:00,David Lee,dlee
+1026,19,Payment gateway soporte@pasarela-pagos.es confirmed timeout issue on their end. Temporary fix: increased our timeout to 45 seconds.,2024-01-15T11:00:00+00:00,2024-01-15T11:00:00+00:00,Maria Garcia,mgarcia
+1027,20,Customer beatriz.ortiz@empresa-demo.com (card ending 4532) issue traced to fraud scoring. IP geolocation flagged unusual location.,2024-01-15T09:00:00+00:00,2024-01-15T09:00:00+00:00,John Smith,jsmith
+1028,21,Duplicate charge for alejandro.reyes@empresa-demo.com (€247.50 x2) confirmed. Order #ORD-2024-8847. Processing refund and implementing idempotency keys.,2024-01-14T14:00:00+00:00,2024-01-14T14:00:00+00:00,Lisa White,lwhite
+1029,24,SMTP connection refused - IP 192.168.1.50 blocked by email provider. [~emailadmin] working on whitelist. Customer antonio.flores@empresa-demo.com emailed manually.,2024-01-15T08:00:00+00:00,2024-01-15T08:00:00+00:00,John Smith,jsmith
+1030,30,"Disk cleanup completed by oscar.pascual@infra.es. Freed 75GB. Implementing automated retention: logs 7 days, temp files 24 hours, archives to S3.",2024-01-15T07:00:00+00:00,2024-01-15T07:00:00+00:00,DevOps Team,devops
+1031,31,Reproducido en Chrome y Edge. La sección de facturas muestra pantalla en blanco y un 500 en billing-service. Se abre incidente con prioridad alta.,2024-01-16T09:10:00+00:00,2024-01-16T09:10:00+00:00,Juan Pérez,jperez
+1032,32,El exportador de PDF falla con error en plantilla. Se revisan logs de pdf-service y se detecta plantilla corrupta. Se inicia rollback.,2024-01-16T10:25:00+00:00,2024-01-16T10:25:00+00:00,Maria Garcia,mgarcia
+1033,33,Se observan tiempos de respuesta >20s en search-service. Se revisa índice y cache. Se planifica reindex nocturno.,2024-01-16T11:20:00+00:00,2024-01-16T11:20:00+00:00,Paula Santos,psantos
+1034,34,Cola de email-service en backlog. Se reinicia worker y se reenvían correos de verificación pendientes.,2024-01-16T08:45:00+00:00,2024-01-16T08:45:00+00:00,Carlos López,clopez
+1035,35,Se detectan 502 intermitentes en payment-gateway. Se activa failover a proveedor secundario y se monitorea.,2024-01-16T12:15:00+00:00,2024-01-16T12:15:00+00:00,DevOps Team,devops
+1036,36,Crash reproducido en Android 13 al abrir adjuntos. Se solicita logcat al usuario y se crea issue para móvil.,2024-01-16T13:25:00+00:00,2024-01-16T13:25:00+00:00,Ana Torres,atorres
+1037,37,"Verificado: al cambiar rol, permisos de reportes se eliminan. Revisar mapeo en rbac y aplicar fix.",2024-01-16T14:10:00+00:00,2024-01-16T14:10:00+00:00,Ana Ruiz,aruiz
+1038,38,Token de reset expira inmediatamente. Se ajusta TTL a 30 minutos y se valida flujo completo.,2024-01-16T15:30:00+00:00,2024-01-16T15:30:00+00:00,Support Team,support
+1039,39,SSO no sincroniza grupos via SCIM. Se solicita al IdP reenviar provisionamiento completo.,2024-01-16T16:20:00+00:00,2024-01-16T16:20:00+00:00,IT Team,it
+1040,40,Solicitud registrada para exportación CSV. Se agrega a backlog de Q2 y se define alcance.,2024-01-17T09:20:00+00:00,2024-01-17T09:20:00+00:00,Operations Team,ops
+1041,41,Tarea planificada para limpiar duplicados con reporte de cambios. Se asigna a data-pipeline.,2024-01-17T10:15:00+00:00,2024-01-17T10:15:00+00:00,Data Team,data
+1042,42,Proveedor SMS reporta incidente. Se reintentan envíos fallidos y se habilita proveedor alternativo.,2024-01-17T11:35:00+00:00,2024-01-17T11:35:00+00:00,DevOps Team,devops
+1043,43,Error reproducido: POST /comments devuelve 500. Se abre ticket en web-portal y se revisa DB.,2024-01-17T12:40:00+00:00,2024-01-17T12:40:00+00:00,Support Team,support
+1044,44,ETL de métricas no corrió hoy. Se reinicia job y se valida actualización del dashboard.,2024-01-17T13:50:00+00:00,2024-01-17T13:50:00+00:00,Management Team,mgmt
+1045,45,Se define regla de alerta al 80% de cuota. Pendiente diseño de notificación y canal.,2024-01-17T14:20:00+00:00,2024-01-17T14:20:00+00:00,Sales Team,sales
+1046,46,Timeout en uploads >200MB. Se propone chunked upload y aumento temporal de timeout.,2024-01-17T15:20:00+00:00,2024-01-17T15:20:00+00:00,Enterprise Support,enterprise
+1047,47,Problema de encoding detectado. Forzar UTF-8 en frontend y normalizar en backend.,2024-01-17T16:05:00+00:00,2024-01-17T16:05:00+00:00,Regional Support,regional
+1048,48,Se confirma doble cargo en checkout. Implementar idempotency key y revisar reintentos.,2024-01-18T09:00:00+00:00,2024-01-18T09:00:00+00:00,Finance Team,finance
+1049,49,Latencia alta tras despliegue. Se revisan índices y consultas lentas en order-service.,2024-01-18T10:35:00+00:00,2024-01-18T10:35:00+00:00,DBA Team,dba
+1050,50,Issue de zona horaria confirmado para Argentina. Se ajusta configuración de timezone en UI.,2024-01-18T11:25:00+00:00,2024-01-18T11:25:00+00:00,Support Team,support
+1051,51,Índice histórico no actualizado. Se agenda reindex completo y validación de resultados.,2024-01-18T12:20:00+00:00,2024-01-18T12:20:00+00:00,Archive Team,archive
+1052,52,Webhook rechaza payload por cambio de esquema. Se actualiza integración y se reintenta.,2024-01-18T13:15:00+00:00,2024-01-18T13:15:00+00:00,Integrations Team,integrations
+1053,53,Solicitud de modo oscuro registrada. Se evalúa alcance y se crea épica de UX.,2024-01-18T14:20:00+00:00,2024-01-18T14:20:00+00:00,UX Team,ux
+1054,54,Adjuntos desaparecen al actualizar. Se revisa storage y metadata de archivos.,2024-01-18T15:35:00+00:00,2024-01-18T15:35:00+00:00,Support Team,support
+1055,55,Servicio de IA responde 429 por rate limit. Se ajusta backoff y límites.,2024-01-18T16:15:00+00:00,2024-01-18T16:15:00+00:00,AI Ops,aiops
+1056,56,Solicitud multidioma (FR/PT) añadida al roadmap de Q3. Se requiere estimación.,2024-01-19T09:10:00+00:00,2024-01-19T09:10:00+00:00,Product Team,product
+1057,57,API create devuelve 500 en producción. Se revisa validación de payload y logs en api-gateway.,2024-01-19T10:45:00+00:00,2024-01-19T10:45:00+00:00,API Team,api
+1058,58,Notificaciones iOS no llegan. Se revisa certificado APNs y token de dispositivo.,2024-01-19T11:50:00+00:00,2024-01-19T11:50:00+00:00,Mobile Team,mobile
+1059,59,Desvío en reporte financiero. Se compara con fuente de ventas y se detecta redondeo.,2024-01-19T13:05:00+00:00,2024-01-19T13:05:00+00:00,Finance Team,finance
+1060,60,CPU al 100% en backend. Se escala a 2 réplicas y se analiza consumo por endpoint.,2024-01-19T14:20:00+00:00,2024-01-19T14:20:00+00:00,DevOps Team,devops
