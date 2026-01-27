@@ -2,6 +2,7 @@
 fastapi>=0.100.0
 uvicorn>=0.20.0
 pydantic>=2.0.0
+python-dotenv>=1.0.0
 streamlit>=1.30.0
 
 # LLM
@@ -142,12 +143,13 @@ threadpoolctl==3.6.0
 tinycss2==1.4.0
 tokenizers==0.22.1
 tomli==2.3.0
-torch==2.5.0+cu121
-torchaudio==2.5.0+cu121
-torchvision==0.20.0+cu121
+torch==2.6.0+cu124
+torchaudio==2.6.0+cu124
+torchvision==0.21.0+cu124
 tornado==6.5.2
 tqdm==4.67.1
 traitlets==5.14.3
+sentence-transformers>=2.2.2
 transformers==4.57.1
 typing_extensions==4.15.0
 tzdata==2025.2
