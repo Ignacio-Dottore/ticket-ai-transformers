@@ -10,10 +10,13 @@ services:
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - STREAMLIT_PASSWORD=${STREAMLIT_PASSWORD}
+      - TICKETAI_API_KEY=${TICKETAI_API_KEY}
+      - API_KEYS=${API_KEYS}
+      - AUTH_DISABLED=${AUTH_DISABLED}
       - PYTHONPATH=/app
     volumes:
-      # Mount results for persistence (indexes, models)
-      - ./results:/app/results:ro
+      # Mount demo results (pre-generated models + indexes)
+      - ./examples/demo_results:/app/results:ro
       # Mount models
       - ./models:/app/models:ro
     restart: unless-stopped

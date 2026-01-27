@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy requirements first for caching
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+RUN pip install --no-cache-dir --user --extra-index-url https://download.pytorch.org/whl/cu124 -r requirements.txt
 RUN pip install --no-cache-dir --user fastapi uvicorn streamlit
 
 # Final stage
@@ -34,7 +34,10 @@ ENV PATH=/root/.local/bin:$PATH
 COPY src/ ./src/
 COPY config/ ./config/
 COPY models/ ./models/
-COPY results/ ./results/
+COPY examples/ ./examples/
+
+# Default results directory (can be mounted in docker-compose)
+RUN mkdir -p /app/results
 
 # Copy startup script
 COPY docker-entrypoint.sh /docker-entrypoint.sh
