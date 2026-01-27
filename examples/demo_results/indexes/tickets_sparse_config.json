@@ -1,0 +1,7 @@
+{
+  "k1": 1.5,
+  "b": 0.75,
+  "tokenizer": "simple",
+  "source_type": "tickets",
+  "num_documents": 60
+}

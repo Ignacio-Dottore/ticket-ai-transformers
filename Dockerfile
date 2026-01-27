@@ -36,8 +36,8 @@ COPY config/ ./config/
 COPY models/ ./models/
 COPY examples/ ./examples/
 
-# Default results directory (can be mounted in docker-compose)
-RUN mkdir -p /app/results
+# Copy demo results as default /app/results (can be overridden by a volume mount)
+COPY examples/demo_results/ /app/results/
 
 # Copy startup script
 COPY docker-entrypoint.sh /docker-entrypoint.sh
