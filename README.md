@@ -1,3 +1,8 @@
+---
+sdk: docker
+app_port: 8501
+---
+
 # TicketAI – AI-Powered Ticket Triage System
 
 ## Overview
