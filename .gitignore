@@ -36,10 +36,17 @@ logs/*
 *.xz
 *.parquet
 *.h5
-
-# Keep demo data (examples folder is not ignored)
+# ===============================
+# Keep demo data and demo results (committed for Docker out-of-the-box)
+# ===============================
 !examples/demo_data/*.csv
-
+!examples/demo_results/
+!examples/demo_results/**
+!examples/demo_results/**/*.csv
+!examples/demo_results/**/*.npy
+!examples/demo_results/**/*.pkl
+!examples/demo_results/**/*.parquet
+!examples/demo_results/**/*.json
 # ===============================
 # Model files (too large for git)
 # ===============================
