@@ -11,9 +11,18 @@ import os
 
 # Configuration
 API_URL = "http://localhost:8001"
+API_KEY = os.getenv("TICKETAI_API_KEY", "")
 
 # Password protection (set in .env file: STREAMLIT_PASSWORD=your_secret_password)
 APP_PASSWORD = os.getenv("STREAMLIT_PASSWORD", "")
+
+
+def _api_headers() -> dict:
+    """Build request headers, including API key if configured."""
+    headers = {}
+    if API_KEY:
+        headers["X-API-Key"] = API_KEY
+    return headers
 
 st.set_page_config(
     page_title="TicketAI - Ticket Triage",
@@ -55,7 +64,7 @@ if not check_password():
 def check_api_health():
     """Check if the API is running."""
     try:
-        response = requests.get(f"{API_URL}/health", timeout=5)
+        response = requests.get(f"{API_URL}/health", headers=_api_headers(), timeout=5)
         return response.json()
     except Exception:
         return None
@@ -67,6 +76,7 @@ def triage_ticket(summary: str, description: str, quick: bool = False):
     try:
         response = requests.post(
             f"{API_URL}{endpoint}",
+            headers=_api_headers(),
             json={
                 "summary": summary,
                 "description": description,
@@ -84,6 +94,7 @@ def search_similar(query: str, top_k: int = 5):
     try:
         response = requests.post(
             f"{API_URL}/search",
+            headers=_api_headers(),
             json={"query": query, "top_k": top_k},
             timeout=30,
         )
