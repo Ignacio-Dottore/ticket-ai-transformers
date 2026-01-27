@@ -17,10 +17,11 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from src.api.auth import verify_api_key
 from src.triage.pipeline import TicketTriageSystem, TriageConfig
 from src.rag.pipeline import RAGConfig
 from src.rag.llm_client import LLMConfig, LLMProvider
@@ -251,7 +252,7 @@ async def health_check():
     )
 
 
-@app.post("/triage", response_model=TriageResponse, tags=["Triage"])
+@app.post("/triage", response_model=TriageResponse, tags=["Triage"], dependencies=[Depends(verify_api_key)])
 async def triage_ticket(request: TicketRequest):
     """
     Full ticket triage analysis.
@@ -301,7 +302,7 @@ async def triage_ticket(request: TicketRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/triage/quick", response_model=QuickTriageResponse, tags=["Triage"])
+@app.post("/triage/quick", response_model=QuickTriageResponse, tags=["Triage"], dependencies=[Depends(verify_api_key)])
 async def triage_quick(request: TicketRequest):
     """
     Quick ticket triage (ML predictions only).
@@ -336,7 +337,7 @@ async def triage_quick(request: TicketRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/search", response_model=SearchResponse, tags=["Search"])
+@app.post("/search", response_model=SearchResponse, tags=["Search"], dependencies=[Depends(verify_api_key)])
 async def search_similar(request: SearchRequest):
     """
     Search for similar tickets/documents.
@@ -381,7 +382,7 @@ async def search_similar(request: SearchRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/metrics", tags=["Info"])
+@app.get("/metrics", tags=["Info"], dependencies=[Depends(verify_api_key)])
 async def get_metrics():
     """
     Get model training metrics.
