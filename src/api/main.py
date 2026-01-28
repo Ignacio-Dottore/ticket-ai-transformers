@@ -13,7 +13,9 @@ Endpoints:
 from dotenv import load_dotenv
 load_dotenv()
 
+import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -74,6 +76,22 @@ class EscalationResponse(BaseModel):
     top_k_teams: list[dict]
 
 
+class PhaseInfo(BaseModel):
+    """Timing info for a single triage phase."""
+    name: str
+    label: str
+    time_ms: float
+
+
+class SimilarTicketInfo(BaseModel):
+    """A similar ticket returned by RAG retrieval."""
+    id: str
+    score: float
+    text_preview: str
+    priority: Optional[str] = None
+    status: Optional[str] = None
+
+
 class TriageResponse(BaseModel):
     """Full triage response."""
     summary: str
@@ -81,9 +99,11 @@ class TriageResponse(BaseModel):
     priority: PriorityResponse
     escalation: EscalationResponse
     num_similar_tickets: int
+    similar_tickets: list[SimilarTicketInfo] = []
     reasoning: Optional[str]
     recommended_actions: Optional[list[str]]
     processing_time_ms: float
+    phases: list[PhaseInfo] = []
 
 
 class QuickTriageResponse(BaseModel):
@@ -206,10 +226,14 @@ AI-powered ticket triage system combining:
 )
 
 # CORS middleware for frontend integration
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:8501").split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Configure for production
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -268,7 +292,8 @@ async def triage_ticket(request: TicketRequest):
         raise HTTPException(status_code=503, detail="System not initialized")
 
     try:
-        result = triage_system.analyze_ticket(
+        result = await asyncio.to_thread(
+            triage_system.analyze_ticket,
             summary=request.summary,
             description=request.description,
             issue_type=request.issue_type,
@@ -292,9 +317,23 @@ async def triage_ticket(request: TicketRequest):
                 top_k_teams=result.escalation.top_k_teams,
             ),
             num_similar_tickets=result.num_similar_tickets,
+            similar_tickets=[
+                SimilarTicketInfo(
+                    id=str(t["id"]),
+                    score=t["score"],
+                    text_preview=t["text_preview"],
+                    priority=t.get("priority"),
+                    status=t.get("status"),
+                )
+                for t in result.similar_tickets_data
+            ],
             reasoning=result.reasoning,
             recommended_actions=result.recommended_actions,
             processing_time_ms=result.processing_time_ms,
+            phases=[
+                PhaseInfo(name=p["name"], label=p["label"], time_ms=p["time_ms"])
+                for p in result.phases
+            ],
         )
 
     except Exception as e:
@@ -315,7 +354,8 @@ async def triage_quick(request: TicketRequest):
         raise HTTPException(status_code=503, detail="System not initialized")
 
     try:
-        result = triage_system.analyze_ticket(
+        result = await asyncio.to_thread(
+            triage_system.analyze_ticket,
             summary=request.summary,
             description=request.description,
             issue_type=request.issue_type,
@@ -348,7 +388,8 @@ async def search_similar(request: SearchRequest):
         raise HTTPException(status_code=503, detail="RAG pipeline not initialized")
 
     try:
-        results = triage_system.rag_pipeline.get_retrieval_only(
+        results = await asyncio.to_thread(
+            triage_system.rag_pipeline.get_retrieval_only,
             query=request.query,
             top_k=request.top_k,
             sources=request.sources,
@@ -399,4 +440,4 @@ async def get_metrics():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8001)

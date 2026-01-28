@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Prepare full narratives and comment embeddings dataset (with GDPR anonymization)."
+        description="Prepare full narratives and comment embeddings dataset (with anonymization)."
     )
     parser.add_argument(
         "--config",
@@ -39,7 +39,7 @@ def parse_args():
     parser.add_argument(
         "--no-anonymization",
         action="store_true",
-        help="Disable GDPR anonymization (NOT recommended for production data)"
+        help="Disable anonymization (NOT recommended for production data)"
     )
     parser.add_argument(
         "--mapping-file",

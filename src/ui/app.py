@@ -6,12 +6,23 @@ Interactive interface for ticket triage using the FastAPI backend.
 
 import streamlit as st
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import json
 import os
+from pathlib import Path
+
+import pandas as pd
 
 # Configuration
 API_URL = "http://localhost:8001"
 API_KEY = os.getenv("TICKETAI_API_KEY", "")
+
+# Shared session with retry logic for transient failures
+_session = requests.Session()
+_retry = Retry(total=2, backoff_factor=0.5, status_forcelist=[502, 503, 504])
+_session.mount("http://", HTTPAdapter(max_retries=_retry))
+_session.mount("https://", HTTPAdapter(max_retries=_retry))
 
 # Password protection (set in .env file: STREAMLIT_PASSWORD=your_secret_password)
 APP_PASSWORD = os.getenv("STREAMLIT_PASSWORD", "")
@@ -23,6 +34,16 @@ def _api_headers() -> dict:
     if API_KEY:
         headers["X-API-Key"] = API_KEY
     return headers
+
+
+DEMO_CSV = Path(__file__).resolve().parent.parent.parent / "examples" / "demo_data" / "tickets_demo.csv"
+
+
+@st.cache_data
+def load_demo_tickets() -> pd.DataFrame:
+    """Load demo tickets from CSV (cached)."""
+    return pd.read_csv(DEMO_CSV)
+
 
 st.set_page_config(
     page_title="TicketAI - Ticket Triage",
@@ -61,10 +82,11 @@ if not check_password():
     st.stop()
 
 
+@st.cache_data(ttl=30)
 def check_api_health():
-    """Check if the API is running."""
+    """Check if the API is running (cached for 30s)."""
     try:
-        response = requests.get(f"{API_URL}/health", headers=_api_headers(), timeout=5)
+        response = _session.get(f"{API_URL}/health", headers=_api_headers(), timeout=5)
         return response.json()
     except Exception:
         return None
@@ -74,7 +96,7 @@ def triage_ticket(summary: str, description: str, quick: bool = False):
     """Call the triage API."""
     endpoint = "/triage/quick" if quick else "/triage"
     try:
-        response = requests.post(
+        response = _session.post(
             f"{API_URL}{endpoint}",
             headers=_api_headers(),
             json={
@@ -84,6 +106,12 @@ def triage_ticket(summary: str, description: str, quick: bool = False):
             },
             timeout=30,
         )
+        if response.status_code != 200:
+            try:
+                detail = response.json().get("detail", response.text)
+            except Exception:
+                detail = response.text
+            return {"error": f"API {response.status_code}: {detail}"}
         return response.json()
     except Exception as e:
         return {"error": str(e)}
@@ -92,7 +120,7 @@ def triage_ticket(summary: str, description: str, quick: bool = False):
 def search_similar(query: str, top_k: int = 5):
     """Search for similar tickets."""
     try:
-        response = requests.post(
+        response = _session.post(
             f"{API_URL}/search",
             headers=_api_headers(),
             json={"query": query, "top_k": top_k},
@@ -127,12 +155,32 @@ with st.sidebar:
 
     st.divider()
 
+    # Load example tickets
+    if DEMO_CSV.exists():
+        demo_df = load_demo_tickets()
+        example_options = ["Custom"] + [
+            f"{row['key']}: {row['summary'][:50]}"
+            for _, row in demo_df.iterrows()
+        ]
+        selected_example = st.selectbox("Load example", example_options, key="example_select")
+
+        if selected_example != "Custom":
+            idx = example_options.index(selected_example) - 1
+            st.session_state["example_summary"] = demo_df.iloc[idx]["summary"]
+            st.session_state["example_description"] = demo_df.iloc[idx]["description"]
+        else:
+            st.session_state.pop("example_summary", None)
+            st.session_state.pop("example_description", None)
+
+    st.divider()
+
     st.header("API Status")
     if health:
         models = health.get("models_loaded", {})
         st.write(f"Priority Model: {'✅' if models.get('priority') else '❌'}")
         st.write(f"Escalation Model: {'✅' if models.get('escalation') else '❌'}")
         st.write(f"RAG Pipeline: {'✅' if health.get('rag_loaded') else '❌'}")
+        st.caption("🛡️ GDPR: PII anonymization active")
 
 # Main content - Tabs
 tab1, tab2 = st.tabs(["🎫 Triage Ticket", "🔍 Search Similar"])
@@ -146,22 +194,62 @@ with tab1:
 
         summary = st.text_input(
             "Summary",
+            value=st.session_state.get("example_summary", ""),
             placeholder="e.g., Cannot login to application",
         )
 
         description = st.text_area(
             "Description",
+            value=st.session_state.get("example_description", ""),
             placeholder="Detailed description of the issue...",
             height=150,
         )
 
         if st.button("🚀 Analyze Ticket", type="primary", disabled=not summary):
-            with st.spinner("Analyzing ticket..."):
+            if len(summary.strip()) < 3:
+                st.warning("Summary must be at least 3 characters.")
+                st.stop()
+            quick = mode == "Quick (ML only)"
+
+            # Define the phases the user will see while waiting
+            if quick:
+                phase_labels = ["Running ML predictions..."]
+            else:
+                phase_labels = [
+                    "Running ML predictions...",
+                    "Searching similar tickets...",
+                    "Generating AI analysis...",
+                ]
+
+            with st.status("Analyzing ticket...", expanded=True) as status:
+                # Show phases progressively while the request runs
+                phase_placeholders = []
+                for label in phase_labels:
+                    ph = st.empty()
+                    ph.write(f"⏳ {label}")
+                    phase_placeholders.append(ph)
+
                 result = triage_ticket(
                     summary=summary,
                     description=description,
-                    quick=(mode == "Quick (ML only)")
+                    quick=quick,
                 )
+
+                # Update phase indicators with actual timings from response
+                phases = result.get("phases", [])
+                for i, ph in enumerate(phase_placeholders):
+                    if i < len(phases):
+                        t = phases[i].get("time_ms", 0)
+                        ph.write(f"✅ {phases[i]['label']} ({t:.0f} ms)")
+                    else:
+                        ph.write(f"✅ {phase_labels[i].rstrip('.')}")
+
+                if "error" in result:
+                    status.update(label="Analysis failed", state="error", expanded=True)
+                else:
+                    total = result.get("processing_time_ms", 0)
+                    status.update(label=f"Analysis complete ({total:.0f} ms)", state="complete", expanded=False)
+
                 st.session_state.triage_result = result
 
     with col2:
@@ -174,7 +262,7 @@ with tab1:
                 st.error(f"Error: {result['error']}")
             else:
                 # Priority
-                priority = result.get("priority", result.get("priority", "N/A"))
+                priority = result.get("priority", "N/A")
                 if isinstance(priority, dict):
                     priority_label = priority.get("label", "N/A")
                     priority_conf = priority.get("confidence", 0)
@@ -225,10 +313,19 @@ with tab1:
                 # Full analysis results
                 if mode == "Full Analysis":
                     # Similar tickets
-                    num_similar = result.get("num_similar_tickets", 0)
-                    if num_similar > 0:
+                    similar = result.get("similar_tickets", [])
+                    if similar:
                         st.divider()
-                        st.write(f"📎 Found **{num_similar}** similar tickets")
+                        st.subheader(f"📎 Similar Tickets ({len(similar)})")
+                        for i, ticket in enumerate(similar, 1):
+                            tid = ticket.get("id", "N/A")
+                            score = ticket.get("score", 0)
+                            priority = ticket.get("priority") or ""
+                            status = ticket.get("status") or ""
+                            meta_parts = [p for p in [priority, status] if p]
+                            meta_str = f" | {' / '.join(meta_parts)}" if meta_parts else ""
+                            with st.expander(f"#{i} {tid} (score: {score:.3f}{meta_str})"):
+                                st.write(ticket.get("text_preview", ""))
 
                     # AI Reasoning
                     reasoning = result.get("reasoning")

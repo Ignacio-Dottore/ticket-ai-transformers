@@ -2,7 +2,7 @@
 Response data structures for ticket triage system.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, List, Dict
 import pandas as pd
 
@@ -51,6 +51,7 @@ class TriageResult:
     # RAG Context
     similar_tickets: Optional[pd.DataFrame] = None  # Can include tickets, docs, comments
     num_similar_tickets: int = 0
+    similar_tickets_data: List[Dict[str, object]] = field(default_factory=list)
 
     # LLM Analysis
     reasoning: Optional[str] = None
@@ -59,6 +60,7 @@ class TriageResult:
 
     # Metadata
     processing_time_ms: Optional[float] = None
+    phases: List[Dict[str, object]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         """Convert to dictionary for JSON serialization."""
@@ -78,10 +80,12 @@ class TriageResult:
                 "top_k_teams": self.escalation.top_k_teams,
             },
             "num_similar_tickets": self.num_similar_tickets,
+            "similar_tickets_data": self.similar_tickets_data,
             "reasoning": self.reasoning,
             "validation": self.validation,
             "recommended_actions": self.recommended_actions,
             "processing_time_ms": self.processing_time_ms,
+            "phases": self.phases,
         }
 
     def format_output(self, include_similar: bool = True, include_reasoning: bool = True) -> str:
