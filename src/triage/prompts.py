@@ -260,6 +260,7 @@ def format_similar_tickets_context(
     similar_tickets: pd.DataFrame,
     max_tickets: int = 5,
     max_chunk_length: int = 350,
+    anonymizer=None,
 ) -> str:
     """
     Format similar tickets DataFrame into safe context string for LLM.
@@ -270,6 +271,7 @@ def format_similar_tickets_context(
         similar_tickets: DataFrame with similar ticket results
         max_tickets: Maximum number of tickets to include
         max_chunk_length: Maximum characters per chunk (increased for more context)
+        anonymizer: Optional Anonymizer instance to redact PII from text
 
     Returns:
         Formatted context string with metadata and quoted content
@@ -302,6 +304,10 @@ def format_similar_tickets_context(
         # Truncate long chunks but preserve more context
         if len(str(chunk)) > max_chunk_length:
             chunk = str(chunk)[:max_chunk_length] + "..."
+
+        # Anonymize PII in chunk text before sending to LLM
+        if anonymizer is not None:
+            chunk = anonymizer.anonymize(str(chunk))
 
         # Build metadata line
         meta_parts = [f"id={ticket_id}", f"sim={score:.3f}"]

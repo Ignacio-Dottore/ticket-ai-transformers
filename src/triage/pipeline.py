@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.rag import RAGPipeline, RAGConfig
+from src.utils.anonymizer import Anonymizer
 from .models import (
     PriorityPredictor,
     EscalationPredictor,
@@ -81,6 +82,9 @@ class TicketTriageSystem:
 
         # Initialize RAG pipeline
         self.rag_pipeline: Optional[RAGPipeline] = None
+
+        # PII anonymizer for LLM prompts
+        self._anonymizer = Anonymizer()
 
         logger.info("Ticket Triage System initialized")
 
@@ -193,6 +197,7 @@ class TicketTriageSystem:
             TriageResult with all predictions and analysis
         """
         start_time = time.time()
+        phases = []
 
         # Build text for ML predictors
         predictor_text = build_predictor_text(
@@ -204,8 +209,10 @@ class TicketTriageSystem:
 
         # Step 1: ML Predictions (fast, ~50ms)
         logger.info("Running ML predictions")
+        t0 = time.time()
         priority_result = self._predict_priority(predictor_text)
         escalation_result = self._predict_escalation(predictor_text)
+        phases.append({"name": "ml_predictions", "label": "Running ML predictions", "time_ms": (time.time() - t0) * 1000})
 
         # Step 2: Retrieve similar tickets (optional, ~200ms)
         similar_tickets = None
@@ -213,12 +220,14 @@ class TicketTriageSystem:
 
         if self.config.retrieve_similar_tickets and self.rag_pipeline is not None:
             logger.info("Retrieving similar tickets")
+            t0 = time.time()
             similar_tickets = self._retrieve_similar_tickets(
                 predictor_text,
                 top_k=self.config.num_similar_tickets
             )
             num_similar = len(similar_tickets) if similar_tickets is not None else 0
             logger.info(f"Found {num_similar} similar tickets")
+            phases.append({"name": "similar_tickets", "label": "Searching similar tickets", "time_ms": (time.time() - t0) * 1000})
 
         # Step 3: LLM Analysis (optional, ~1-2s)
         reasoning = None
@@ -227,6 +236,7 @@ class TicketTriageSystem:
 
         if include_reasoning and self.config.include_llm_analysis and self.rag_pipeline is not None:
             logger.info("Generating LLM analysis")
+            t0 = time.time()
             reasoning, actions = self._generate_analysis(
                 summary=summary,
                 description=description,
@@ -234,9 +244,13 @@ class TicketTriageSystem:
                 escalation_result=escalation_result,
                 similar_tickets=similar_tickets,
             )
+            phases.append({"name": "llm_analysis", "label": "Generating AI analysis", "time_ms": (time.time() - t0) * 1000})
 
         # Calculate processing time
         processing_time = (time.time() - start_time) * 1000  # ms
+
+        # Serialize similar tickets for API consumers
+        similar_tickets_data = self._serialize_similar_tickets(similar_tickets)
 
         # Build result
         result = TriageResult(
@@ -246,10 +260,12 @@ class TicketTriageSystem:
             escalation=escalation_result,
             similar_tickets=similar_tickets,
             num_similar_tickets=num_similar,
+            similar_tickets_data=similar_tickets_data,
             reasoning=reasoning,
             validation=validation,
             recommended_actions=actions,
             processing_time_ms=processing_time,
+            phases=phases,
         )
 
         logger.info(f"Triage analysis complete in {processing_time:.0f}ms")
@@ -312,6 +328,42 @@ class TicketTriageSystem:
             logger.error(f"Error retrieving similar content: {e}")
             return None
 
+    @staticmethod
+    def _serialize_similar_tickets(df) -> list[dict]:
+        """Convert similar-tickets DataFrame to a JSON-safe list of dicts."""
+        if df is None or len(df) == 0:
+            return []
+
+        import math
+
+        items = []
+        for _, row in df.iterrows():
+            text = row.get('full_narrative',
+                   row.get('clean_text',
+                   row.get('body_clean',
+                   row.get('chunk_text',
+                   row.get('text', '')))))
+            if not text or (isinstance(text, float) and text != text):
+                text = ''
+
+            raw_score = row.get('score', 0)
+            score = 0.0 if (isinstance(raw_score, float) and math.isnan(raw_score)) else float(raw_score)
+
+            raw_priority = row.get('priority_name', None)
+            priority = None if (raw_priority is None or (isinstance(raw_priority, float) and math.isnan(raw_priority))) else str(raw_priority)
+
+            raw_status = row.get('status_name', None)
+            status = None if (raw_status is None or (isinstance(raw_status, float) and math.isnan(raw_status))) else str(raw_status)
+
+            items.append({
+                "id": row.get('id', row.get('ticket_id', row.get('doc_id', 'N/A'))),
+                "score": score,
+                "text_preview": str(text)[:200],
+                "priority": priority,
+                "status": status,
+            })
+        return items
+
     def _generate_analysis(
         self,
         summary: str,
@@ -324,6 +376,10 @@ class TicketTriageSystem:
         if self.rag_pipeline is None:
             return "LLM analysis not available (RAG pipeline not loaded)", None
 
+        # Anonymize PII before sending to LLM
+        anon_summary = self._anonymizer.anonymize(summary)
+        anon_description = self._anonymizer.anonymize(description)
+
         # Format similar tickets context with injection defense
         similar_context = None
         if similar_tickets is not None:
@@ -331,12 +387,13 @@ class TicketTriageSystem:
                 similar_tickets,
                 max_tickets=3,  # Use top 3 for LLM context
                 max_chunk_length=350,  # More context for better analysis
+                anonymizer=self._anonymizer,
             )
 
         # Create prompt (now expects JSON response)
         prompt = create_triage_analysis_prompt(
-            summary=summary,
-            description=description,
+            summary=anon_summary,
+            description=anon_description,
             priority_pred=priority_result.label,
             priority_confidence=priority_result.confidence,
             escalation_team=escalation_result.escalate_to_team,
