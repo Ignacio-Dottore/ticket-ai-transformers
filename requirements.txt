@@ -9,6 +9,9 @@ slowapi>=0.1.9
 # LLM
 openai>=1.0.0
 
+# Agents
+langgraph>=0.2.0
+
 # Vector Search & BM25
 faiss-cpu>=1.7.0
 rank-bm25>=0.2.0
