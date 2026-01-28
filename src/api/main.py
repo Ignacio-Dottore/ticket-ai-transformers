@@ -19,9 +19,12 @@ import os
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 from src.api.auth import verify_api_key
 from src.triage.pipeline import TicketTriageSystem, TriageConfig
@@ -32,6 +35,9 @@ from src.retrieval.hybrid_search import HybridConfig
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# Rate limiter
+limiter = Limiter(key_func=get_remote_address)
+
 # Global triage system (loaded on startup)
 triage_system: Optional[TicketTriageSystem] = None
 
@@ -40,10 +46,10 @@ triage_system: Optional[TicketTriageSystem] = None
 
 class TicketRequest(BaseModel):
     """Request model for ticket triage."""
-    summary: str = Field(..., description="Ticket summary", min_length=3)
-    description: str = Field("", description="Ticket description")
-    issue_type: Optional[str] = Field(None, description="Issue type (Bug, Task, etc.)")
-    project_key: Optional[str] = Field(None, description="Project key")
+    summary: str = Field(..., description="Ticket summary", min_length=3, max_length=500)
+    description: str = Field("", description="Ticket description", max_length=10000)
+    issue_type: Optional[str] = Field(None, description="Issue type (Bug, Task, etc.)", max_length=50)
+    project_key: Optional[str] = Field(None, description="Project key", max_length=20)
     include_reasoning: bool = Field(True, description="Include LLM analysis")
 
     model_config = {
@@ -118,9 +124,9 @@ class QuickTriageResponse(BaseModel):
 
 class SearchRequest(BaseModel):
     """Search request model."""
-    query: str = Field(..., min_length=3)
+    query: str = Field(..., min_length=3, max_length=1000)
     top_k: int = Field(5, ge=1, le=20)
-    sources: Optional[list[str]] = Field(None, description="Sources to search: tickets, docs, comments")
+    sources: Optional[list[str]] = Field(None, description="Sources to search: tickets, docs, comments", max_length=10)
 
 
 class SearchResult(BaseModel):
@@ -225,6 +231,10 @@ AI-powered ticket triage system combining:
     lifespan=lifespan,
 )
 
+# Rate limiter setup
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 # CORS middleware for frontend integration
 CORS_ORIGINS = [
     origin.strip()
@@ -234,15 +244,16 @@ CORS_ORIGINS = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Key"],
 )
 
 
 # ============== Endpoints ==============
 
 @app.get("/", tags=["Info"])
-async def root():
+@limiter.limit("60/minute")
+async def root(request: Request):
     """API root - basic info."""
     return {
         "name": "TicketAI API",
@@ -253,7 +264,8 @@ async def root():
 
 
 @app.get("/health", response_model=HealthResponse, tags=["Info"])
-async def health_check():
+@limiter.limit("60/minute")
+async def health_check(request: Request):
     """
     Check API health and model status.
 
@@ -277,7 +289,8 @@ async def health_check():
 
 
 @app.post("/triage", response_model=TriageResponse, tags=["Triage"], dependencies=[Depends(verify_api_key)])
-async def triage_ticket(request: TicketRequest):
+@limiter.limit("30/minute")
+async def triage_ticket(request: Request, ticket: TicketRequest):
     """
     Full ticket triage analysis.
 
@@ -294,11 +307,11 @@ async def triage_ticket(request: TicketRequest):
     try:
         result = await asyncio.to_thread(
             triage_system.analyze_ticket,
-            summary=request.summary,
-            description=request.description,
-            issue_type=request.issue_type,
-            project_key=request.project_key,
-            include_reasoning=request.include_reasoning,
+            summary=ticket.summary,
+            description=ticket.description,
+            issue_type=ticket.issue_type,
+            project_key=ticket.project_key,
+            include_reasoning=ticket.include_reasoning,
         )
 
         return TriageResponse(
@@ -338,11 +351,12 @@ async def triage_ticket(request: TicketRequest):
 
     except Exception as e:
         logger.error(f"Triage error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="An error occurred while processing the triage request")
 
 
 @app.post("/triage/quick", response_model=QuickTriageResponse, tags=["Triage"], dependencies=[Depends(verify_api_key)])
-async def triage_quick(request: TicketRequest):
+@limiter.limit("60/minute")
+async def triage_quick(request: Request, ticket: TicketRequest):
     """
     Quick ticket triage (ML predictions only).
 
@@ -356,10 +370,10 @@ async def triage_quick(request: TicketRequest):
     try:
         result = await asyncio.to_thread(
             triage_system.analyze_ticket,
-            summary=request.summary,
-            description=request.description,
-            issue_type=request.issue_type,
-            project_key=request.project_key,
+            summary=ticket.summary,
+            description=ticket.description,
+            issue_type=ticket.issue_type,
+            project_key=ticket.project_key,
             include_reasoning=False,
         )
 
@@ -374,11 +388,12 @@ async def triage_quick(request: TicketRequest):
 
     except Exception as e:
         logger.error(f"Quick triage error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="An error occurred while processing the quick triage request")
 
 
 @app.post("/search", response_model=SearchResponse, tags=["Search"], dependencies=[Depends(verify_api_key)])
-async def search_similar(request: SearchRequest):
+@limiter.limit("60/minute")
+async def search_similar(request: Request, search: SearchRequest):
     """
     Search for similar tickets/documents.
 
@@ -390,9 +405,9 @@ async def search_similar(request: SearchRequest):
     try:
         results = await asyncio.to_thread(
             triage_system.rag_pipeline.get_retrieval_only,
-            query=request.query,
-            top_k=request.top_k,
-            sources=request.sources,
+            query=search.query,
+            top_k=search.top_k,
+            sources=search.sources,
         )
 
         # Convert DataFrame to list of dicts
@@ -413,18 +428,19 @@ async def search_similar(request: SearchRequest):
             })
 
         return SearchResponse(
-            query=request.query,
+            query=search.query,
             count=len(results_list),
             results=results_list,
         )
 
     except Exception as e:
         logger.error(f"Search error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="An error occurred while processing the search request")
 
 
 @app.get("/metrics", tags=["Info"], dependencies=[Depends(verify_api_key)])
-async def get_metrics():
+@limiter.limit("30/minute")
+async def get_metrics(request: Request):
     """
     Get model training metrics.
 

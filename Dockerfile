@@ -18,6 +18,10 @@ RUN pip install --no-cache-dir --user fastapi uvicorn streamlit
 # Final stage
 FROM python:3.10-slim
 
+# Create non-root user
+RUN groupadd --gid 1000 appgroup && \
+    useradd --uid 1000 --gid appgroup --shell /bin/bash --create-home appuser
+
 WORKDIR /app
 
 # Install runtime dependencies
@@ -26,26 +30,33 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy installed packages from builder
-COPY --from=builder /root/.local /root/.local
-ENV PATH=/root/.local/bin:$PATH
+# Copy installed packages from builder to user's local directory
+COPY --from=builder /root/.local /home/appuser/.local
+RUN chown -R appuser:appgroup /home/appuser/.local
+ENV PATH=/home/appuser/.local/bin:$PATH
 
 # Copy application code
-COPY src/ ./src/
-COPY config/ ./config/
-COPY models/ ./models/
-COPY examples/ ./examples/
+COPY --chown=appuser:appgroup src/ ./src/
+COPY --chown=appuser:appgroup config/ ./config/
+COPY --chown=appuser:appgroup models/ ./models/
+COPY --chown=appuser:appgroup examples/ ./examples/
 
 # Copy demo results as default /app/results (can be overridden by a volume mount)
-COPY examples/demo_results/ /app/results/
+COPY --chown=appuser:appgroup examples/demo_results/ /app/results/
 
 # Copy startup script
-COPY docker-entrypoint.sh /docker-entrypoint.sh
+COPY --chown=appuser:appgroup docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
+
+# Set ownership of working directory
+RUN chown -R appuser:appgroup /app
 
 # Environment variables
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
+
+# Switch to non-root user
+USER appuser
 
 # Expose ports
 EXPOSE 8001 8501
