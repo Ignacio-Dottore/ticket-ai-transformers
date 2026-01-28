@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 # Configuration
-API_URL = "http://localhost:8001"
+API_URL = os.getenv("TICKETAI_API_URL", "http://localhost:8001")
 API_KEY = os.getenv("TICKETAI_API_KEY", "")
 
 # Shared session with retry logic for transient failures
