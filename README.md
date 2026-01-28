@@ -205,9 +205,9 @@ TicketAI/
                                                  │
                                                  ▼
 ┌─────────────────────────────────────────────────────────────┐
-│                    Q&A Agent (LangGraph)                     │
+│                    Q&A Agent (LangGraph)                    │
 │  Guardrail → Search Tool → Decision → Generate / Fallback   │
-│  (topic filter, prompt injection detection, score threshold) │
+│  (topic filter, prompt injection detection, score threshold)│
 └─────────────────────────────────────────────────────────────┘
           │                │                    │
           ▼                ▼                    ▼
@@ -481,7 +481,5 @@ python scripts/demo_rag.py --interactive --sources tickets
 ## Credits
 
 **Developed by Ignacio Dottore**
-Master in Data Science - Universidad Austral
-Supervised by Prof. Dr. Hernán Merlino
 
-© 2024-2026. MIT License.
+© 2025-2026. MIT License.
