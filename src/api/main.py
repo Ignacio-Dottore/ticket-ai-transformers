@@ -27,6 +27,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
 from src.api.auth import verify_api_key
+from src.agents import QAAgent, QAAgentConfig
 from src.triage.pipeline import TicketTriageSystem, TriageConfig
 from src.rag.pipeline import RAGConfig
 from src.rag.llm_client import LLMConfig, LLMProvider
@@ -40,6 +41,7 @@ limiter = Limiter(key_func=get_remote_address)
 
 # Global triage system (loaded on startup)
 triage_system: Optional[TicketTriageSystem] = None
+qa_agent: Optional[QAAgent] = None
 
 
 # ============== Pydantic Models ==============
@@ -144,6 +146,36 @@ class SearchResponse(BaseModel):
     results: list[dict]
 
 
+class AgentRequest(BaseModel):
+    """Request for the Q&A agent."""
+    question: str = Field(..., description="Question to ask the agent", min_length=3, max_length=1000)
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {"question": "¿Cómo reseteo mi contraseña de SAP?"},
+                {"question": "How do I fix a VPN connection error?"},
+            ]
+        }
+    }
+
+
+class AgentCitation(BaseModel):
+    """Citation from agent response."""
+    source: str
+    id: str
+    text_preview: str
+
+
+class AgentResponse(BaseModel):
+    """Response from the Q&A agent."""
+    question: str
+    answer: str
+    context_found: bool
+    citations: Optional[list[AgentCitation]] = None
+    search_results_count: int
+
+
 class HealthResponse(BaseModel):
     """Health check response."""
     status: str
@@ -201,6 +233,19 @@ async def lifespan(app: FastAPI):
         logger.info("RAG indexes loaded successfully")
     except Exception as e:
         logger.warning(f"Could not load RAG indexes: {e}")
+
+    # Initialize Q&A Agent (shares RAG pipeline with triage system)
+    global qa_agent
+    logger.info("Initializing Q&A Agent...")
+    try:
+        agent_config = QAAgentConfig(rag_config=rag_config)
+        qa_agent = QAAgent(
+            config=agent_config,
+            rag_pipeline=triage_system.rag_pipeline,  # Share the loaded pipeline
+        )
+        logger.info("Q&A Agent initialized successfully")
+    except Exception as e:
+        logger.warning(f"Could not initialize Q&A Agent: {e}")
 
     logger.info("=" * 50)
     logger.info("TicketAI API ready!")
@@ -450,6 +495,55 @@ async def get_metrics(request: Request):
         raise HTTPException(status_code=503, detail="System not initialized")
 
     return triage_system.get_model_metrics()
+
+
+@app.post("/agent/ask", response_model=AgentResponse, tags=["Agent"], dependencies=[Depends(verify_api_key)])
+@limiter.limit("30/minute")
+async def agent_ask(request: Request, agent_request: AgentRequest):
+    """
+    Ask a question to the Q&A Agent.
+
+    The agent uses RAG to search for relevant information and generates
+    an answer based on the retrieved context. If no relevant context is
+    found, it will offer to create a support ticket.
+
+    This endpoint demonstrates the LangGraph agent pattern:
+    - Tool usage (hybrid search)
+    - Decision making (found context vs. not found)
+    - State management across steps
+    """
+    if qa_agent is None:
+        raise HTTPException(status_code=503, detail="Q&A Agent not initialized")
+
+    try:
+        result = await asyncio.to_thread(
+            qa_agent.query,
+            question=agent_request.question,
+        )
+
+        # Format citations if present
+        citations = None
+        if result.citations:
+            citations = [
+                AgentCitation(
+                    source=c.get("source", "unknown"),
+                    id=str(c.get("id", c.get("ticket_id", c.get("doc_id", "N/A")))),
+                    text_preview=str(c.get("text", c.get("full_narrative", "")))[:200],
+                )
+                for c in result.citations
+            ]
+
+        return AgentResponse(
+            question=result.query,
+            answer=result.answer,
+            context_found=result.context_found,
+            citations=citations,
+            search_results_count=result.search_results_count,
+        )
+
+    except Exception as e:
+        logger.error(f"Agent error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="An error occurred while processing the agent request")
 
 
 # ============== Run with: uvicorn src.api.main:app --reload ==============
