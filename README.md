@@ -12,6 +12,7 @@ TicketAI is an AI Engineering project that automates support-ticket classificati
 **Key Features:**
 - **ML Predictions**: Priority classification (high/medium/low) and escalation prediction
 - **RAG System**: Retrieves similar historical tickets to suggest solutions
+- **Q&A Agent**: LangGraph-based agent with guardrails, tool use, and state management
 - **REST API**: FastAPI endpoints for integration
 - **Web UI**: Streamlit interface for end users
 - **GDPR Compliant**: Built-in anonymization for enterprise use
@@ -143,6 +144,7 @@ TicketAI/
 │   ├── ui/                  # Streamlit web interface
 │   ├── triage/              # ML triage system (priority + escalation)
 │   ├── rag/                 # RAG pipeline (retrieval + LLM)
+│   ├── agents/              # LangGraph Q&A agent (guardrails + RAG tool)
 │   ├── retrieval/           # Hybrid search (FAISS + BM25)
 │   ├── pipeline/            # Data processing pipeline
 │   └── utils/               # Anonymization, config helpers
@@ -162,6 +164,7 @@ TicketAI/
 |-------|--------------|
 | **ML/NLP** | PyTorch, SentenceTransformers (BGE-M3), scikit-learn |
 | **Vector Search** | FAISS (dense), BM25 (sparse) |
+| **Agent Framework** | LangGraph (state machine orchestration) |
 | **LLM** | OpenAI GPT-4o-mini (configurable) |
 | **API** | FastAPI, Pydantic |
 | **UI** | Streamlit |
@@ -196,7 +199,14 @@ TicketAI/
 │  │  Predictor   │  │  Predictor   │  │    Pipeline      │   │
 │  │  (TF-IDF +   │  │  (2-stage    │  │  (Hybrid Search  │   │
 │  │   LogReg)    │  │   LogReg)    │  │   + LLM)         │   │
-│  └──────────────┘  └──────────────┘  └──────────────────┘   │
+│  └──────────────┘  └──────────────┘  └────────┬─────────┘   │
+└─────────────────────────────────────────────────────────────┘
+                                                 │
+                                                 ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    Q&A Agent (LangGraph)                     │
+│  Guardrail → Search Tool → Decision → Generate / Fallback   │
+│  (topic filter, prompt injection detection, score threshold) │
 └─────────────────────────────────────────────────────────────┘
           │                │                    │
           ▼                ▼                    ▼
@@ -259,6 +269,35 @@ python scripts/priority_predictor.py train \
 # Train escalation model
 python scripts/escalation_predictor.py train \
   --input-csv results/tickets_hybrid_final.csv
+```
+
+---
+
+## Q&A Agent
+
+TicketAI includes a LangGraph-based Q&A agent (`src/agents/qa_agent.py`) that orchestrates the RAG pipeline with guardrails and decision logic.
+
+**Flow:**
+```
+User question → Guardrail → Search Tool → Decision (found/not found) → Response
+```
+
+**Guardrails:**
+- **Topic filtering**: Only IT/support-related queries are allowed
+- **Prompt injection detection**: Blocks attempts like "ignore instructions", "act as", etc.
+- **Query length limits**: Min 3, max 1000 characters
+
+**Decision logic:**
+- If search returns results above the score threshold → generate answer with citations
+- Otherwise → fallback message suggesting to create a support ticket
+
+```python
+from src.agents.qa_agent import QAAgent, QAAgentConfig
+
+agent = QAAgent(config=QAAgentConfig())
+agent.load_indexes("results/indexes")
+response = agent.query("How do I reset my VPN connection?")
+print(response.answer)
 ```
 
 ---
