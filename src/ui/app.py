@@ -131,6 +131,26 @@ def search_similar(query: str, top_k: int = 5):
         return {"error": str(e)}
 
 
+def ask_agent(question: str):
+    """Ask a question to the Q&A Agent."""
+    try:
+        response = _session.post(
+            f"{API_URL}/agent/ask",
+            headers=_api_headers(),
+            json={"question": question},
+            timeout=60,
+        )
+        if response.status_code != 200:
+            try:
+                detail = response.json().get("detail", response.text)
+            except Exception:
+                detail = response.text
+            return {"error": f"API {response.status_code}: {detail}"}
+        return response.json()
+    except Exception as e:
+        return {"error": str(e)}
+
+
 # Header
 st.title("🎫 TicketAI - Intelligent Ticket Triage")
 
@@ -183,7 +203,7 @@ with st.sidebar:
         st.caption("🛡️ GDPR: PII anonymization active")
 
 # Main content - Tabs
-tab1, tab2 = st.tabs(["🎫 Triage Ticket", "🔍 Search Similar"])
+tab1, tab2, tab3 = st.tabs(["🎫 Triage Ticket", "🔍 Search Similar", "🤖 Q&A Agent"])
 
 # Tab 1: Triage
 with tab1:
@@ -379,3 +399,67 @@ with tab2:
                     meta = item.get("metadata", {})
                     if meta:
                         st.json(meta)
+
+# Tab 3: Q&A Agent
+with tab3:
+    st.subheader("🤖 Q&A Agent")
+    st.caption(
+        "Ask questions about common issues. The agent searches the knowledge base "
+        "and generates answers based on similar resolved tickets."
+    )
+
+    # Chat-like interface
+    if "agent_messages" not in st.session_state:
+        st.session_state.agent_messages = []
+
+    # Display chat history
+    for msg in st.session_state.agent_messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg.get("citations"):
+                with st.expander("📎 Sources"):
+                    for c in msg["citations"]:
+                        st.write(f"- **{c.get('source', 'unknown')}** ({c.get('id', 'N/A')}): {c.get('text_preview', '')[:100]}...")
+
+    # Input
+    if question := st.chat_input("Ask a question (e.g., ¿Cómo reseteo mi contraseña?)"):
+        # Add user message
+        st.session_state.agent_messages.append({"role": "user", "content": question})
+        with st.chat_message("user"):
+            st.markdown(question)
+
+        # Get agent response
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking..."):
+                result = ask_agent(question)
+
+            if "error" in result:
+                response_text = f"❌ Error: {result['error']}"
+                citations = None
+            else:
+                response_text = result.get("answer", "No response")
+                citations = result.get("citations")
+                context_found = result.get("context_found", False)
+
+                if not context_found:
+                    response_text = f"⚠️ {response_text}"
+
+            st.markdown(response_text)
+
+            if citations:
+                with st.expander("📎 Sources"):
+                    for c in citations:
+                        st.write(f"- **{c.get('source', 'unknown')}** ({c.get('id', 'N/A')}): {c.get('text_preview', '')[:100]}...")
+
+            # Save to history
+            st.session_state.agent_messages.append({
+                "role": "assistant",
+                "content": response_text,
+                "citations": citations,
+            })
+
+    # Clear chat button
+    if st.session_state.agent_messages:
+        if st.button("🗑️ Clear chat"):
+            st.session_state.agent_messages = []
+            st.rerun()
