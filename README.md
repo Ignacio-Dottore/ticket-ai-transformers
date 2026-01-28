@@ -14,7 +14,7 @@ TicketAI is an AI Engineering project that automates support-ticket classificati
 - **RAG System**: Retrieves similar historical tickets to suggest solutions
 - **Q&A Agent**: LangGraph-based agent with guardrails, tool use, and state management
 - **REST API**: FastAPI endpoints for integration
-- **Web UI**: Streamlit interface for end users
+- **Web UI**: Streamlit interface with Triage, Search, and Q&A Agent tabs
 - **GDPR Compliant**: Built-in anonymization for enterprise use
 
 Developed as part of my Master's Thesis at Universidad Austral, expanded into a production-ready AI/RAG system.
@@ -99,6 +99,7 @@ docker-compose up --build
 | `POST` | `/triage` | Full triage (ML + RAG + LLM) | ~1-2s |
 | `POST` | `/triage/quick` | ML predictions only | ~50ms |
 | `POST` | `/search` | Search similar tickets | ~200ms |
+| `POST` | `/agent/ask` | Q&A agent (guardrails + RAG) | ~2-3s |
 | `GET` | `/health` | Health check | instant |
 | `GET` | `/metrics` | Model metrics | instant |
 
@@ -165,7 +166,7 @@ TicketAI/
 | **ML/NLP** | PyTorch, SentenceTransformers (BGE-M3), scikit-learn |
 | **Vector Search** | FAISS (dense), BM25 (sparse) |
 | **Agent Framework** | LangGraph (state machine orchestration) |
-| **LLM** | OpenAI GPT-4o-mini (configurable) |
+| **LLM** | OpenAI GPT-5-mini (configurable) |
 | **API** | FastAPI, Pydantic |
 | **UI** | Streamlit |
 | **Data** | Pandas, NumPy |
@@ -187,7 +188,7 @@ TicketAI/
 │                       FastAPI                               │
 │                    (localhost:8001)                         │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
-│  │   /triage   │  │   /search   │  │  /health  /metrics  │  │
+│  │   /triage   │  │   /search   │  │ /agent/ask│ /health │  │
 │  └──────┬──────┘  └──────┬──────┘  └─────────────────────┘  │
 └─────────┼────────────────┼──────────────────────────────────┘
           │                │
@@ -275,7 +276,7 @@ python scripts/escalation_predictor.py train \
 
 ## Q&A Agent
 
-TicketAI includes a LangGraph-based Q&A agent (`src/agents/qa_agent.py`) that orchestrates the RAG pipeline with guardrails and decision logic.
+TicketAI includes a LangGraph-based Q&A agent (`src/agents/qa_agent.py`) that orchestrates the RAG pipeline with guardrails and decision logic. Supports bilingual queries (English and Spanish).
 
 **Flow:**
 ```
@@ -483,4 +484,4 @@ python scripts/demo_rag.py --interactive --sources tickets
 Master in Data Science - Universidad Austral
 Supervised by Prof. Dr. Hernán Merlino
 
-© 2024-2025. MIT License.
+© 2024-2026. MIT License.
