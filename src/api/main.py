@@ -194,11 +194,15 @@ async def lifespan(app: FastAPI):
     logger.info("Starting TicketAI API...")
     logger.info("=" * 50)
 
-    # Configure RAG
+    # Configure RAG (supports OLLAMA via env vars)
+    llm_provider_str = os.getenv("LLM_PROVIDER", "openai")
+    llm_model = os.getenv("LLM_MODEL", "gpt-5-mini")
+    llm_provider = LLMProvider(llm_provider_str)
+
     rag_config = RAGConfig(
         llm_config=LLMConfig(
-            provider=LLMProvider.OPENAI,
-            model="gpt-4o-mini",
+            provider=llm_provider,
+            model=llm_model,
             temperature=0.1,
             max_tokens=1000,
         ),

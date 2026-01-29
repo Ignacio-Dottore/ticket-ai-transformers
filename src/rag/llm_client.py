@@ -19,6 +19,7 @@ class LLMProvider(str, Enum):
     """Supported LLM providers."""
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
+    OLLAMA = "ollama"  # For local models via Ollama
     LOCAL = "local"  # For local models via transformers
 
 
@@ -26,7 +27,7 @@ class LLMProvider(str, Enum):
 class LLMConfig:
     """Configuration for LLM client."""
     provider: LLMProvider = LLMProvider.OPENAI
-    model: str = "gpt-4o-mini"  # or claude-3-5-sonnet-20241022, etc.
+    model: str = "gpt-5-mini"  # or claude-3-5-sonnet-20241022, etc.
     temperature: float = 0.1  # Low for factual answers
     max_tokens: int = 1000
     api_key: Optional[str] = None  # Will use env var if not provided
@@ -170,6 +171,62 @@ class AnthropicClient(BaseLLMClient):
             raise
 
 
+class OllamaClient(BaseLLMClient):
+    """Ollama client using OpenAI-compatible API."""
+
+    def __init__(self, config: LLMConfig):
+        super().__init__(config)
+
+        try:
+            from openai import OpenAI
+        except ImportError:
+            raise ImportError(
+                "OpenAI library not installed. Install with: pip install openai"
+            )
+
+        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+        self.client = OpenAI(base_url=base_url, api_key="ollama", timeout=config.timeout)
+        logger.info(f"Initialized Ollama client with model: {config.model} at {base_url}")
+
+    def generate(self, prompt: str) -> str:
+        """Generate response using Ollama."""
+        try:
+            response = self.client.chat.completions.create(
+                model=self.config.model,
+                messages=[
+                    {"role": "user", "content": prompt}
+                ],
+                temperature=self.config.temperature,
+                max_tokens=self.config.max_tokens,
+            )
+            return response.choices[0].message.content
+
+        except Exception as e:
+            logger.error(f"Ollama API error: {e}")
+            raise
+
+    def generate_stream(self, prompt: str) -> Iterator[str]:
+        """Generate streaming response using Ollama."""
+        try:
+            stream = self.client.chat.completions.create(
+                model=self.config.model,
+                messages=[
+                    {"role": "user", "content": prompt}
+                ],
+                temperature=self.config.temperature,
+                max_tokens=self.config.max_tokens,
+                stream=True,
+            )
+
+            for chunk in stream:
+                if chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+
+        except Exception as e:
+            logger.error(f"Ollama streaming error: {e}")
+            raise
+
+
 class LocalLLMClient(BaseLLMClient):
     """Local model client using transformers."""
 
@@ -240,6 +297,8 @@ def create_llm_client(config: LLMConfig) -> BaseLLMClient:
         return OpenAIClient(config)
     elif config.provider == LLMProvider.ANTHROPIC:
         return AnthropicClient(config)
+    elif config.provider == LLMProvider.OLLAMA:
+        return OllamaClient(config)
     elif config.provider == LLMProvider.LOCAL:
         return LocalLLMClient(config)
     else:
