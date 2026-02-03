@@ -96,6 +96,8 @@ class RAGPipeline:
             low_memory_mode: If True, use memory-efficient loading for large indexes
                            (mmap + minimal metadata for comments)
         """
+        # Ensure index_dir is a Path
+        index_dir = Path(index_dir) if isinstance(index_dir, str) else index_dir
         sources = sources or self.config.hybrid_config.sources
 
         logger.info("Loading embedding model...")
