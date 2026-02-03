@@ -44,8 +44,13 @@ COPY --chown=appuser:appgroup examples/ ./examples/
 # Copy demo results as default /app/results (can be overridden by a volume mount)
 COPY --chown=appuser:appgroup examples/demo_results/ /app/results/
 
-# Generate FAISS indexes for demo tickets during build
-RUN python -c " \
+# Copy startup script
+COPY --chown=appuser:appgroup docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh
+
+# Generate FAISS indexes for demo tickets during build (as root, before switching user)
+RUN mkdir -p /app/results/indexes && \
+    python -c " \
 from pathlib import Path; \
 from src.retrieval.vector_index import VectorIndex, IndexConfig; \
 from src.retrieval.sparse_index import SparseIndex, BM25Config; \
@@ -65,11 +70,7 @@ idx_s.save('results/indexes/tickets_sparse.pkl', 'results/indexes/tickets_sparse
 print('✓ Demo indexes generated'); \
 "
 
-# Copy startup script
-COPY --chown=appuser:appgroup docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh
-
-# Set ownership of working directory
+# Set ownership of working directory (including newly generated indexes)
 RUN chown -R appuser:appgroup /app
 
 # Environment variables
