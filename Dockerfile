@@ -38,8 +38,8 @@ ENV PATH=/home/appuser/.local/bin:$PATH
 # Copy application code
 COPY --chown=appuser:appgroup src/ ./src/
 COPY --chown=appuser:appgroup config/ ./config/
-COPY --chown=appuser:appgroup models/ ./models/
 COPY --chown=appuser:appgroup examples/ ./examples/
+# Note: models/ is not copied - sentence-transformers downloads from HF Hub automatically
 
 # Copy demo results as default /app/results (can be overridden by a volume mount)
 COPY --chown=appuser:appgroup examples/demo_results/ /app/results/
@@ -58,8 +58,8 @@ ENV PYTHONUNBUFFERED=1
 # Switch to non-root user
 USER appuser
 
-# Expose ports
-EXPOSE 8001 8501
+# Expose ports (7860 for HF Spaces, 8001 for internal API)
+EXPOSE 7860 8001
 
 # Default command
 ENTRYPOINT ["/docker-entrypoint.sh"]
