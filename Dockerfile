@@ -44,31 +44,16 @@ COPY --chown=appuser:appgroup examples/ ./examples/
 # Copy demo results as default /app/results (can be overridden by a volume mount)
 COPY --chown=appuser:appgroup examples/demo_results/ /app/results/
 
-# Copy startup script
+# Copy build script and startup script
+COPY --chown=appuser:appgroup scripts/build_demo_indexes.py /tmp/build_demo_indexes.py
 COPY --chown=appuser:appgroup docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 # Generate FAISS indexes for demo tickets during build (as root, before switching user)
 RUN mkdir -p /app/results/indexes && \
-    python -c " \
-from pathlib import Path; \
-from src.retrieval.vector_index import VectorIndex, IndexConfig; \
-from src.retrieval.sparse_index import SparseIndex, BM25Config; \
-import pandas as pd; \
-import numpy as np; \
-from sentence_transformers import SentenceTransformer; \
-df = pd.read_csv('examples/demo_data/tickets_demo.csv'); \
-df['text'] = df['summary'].fillna('') + ' ' + df['description'].fillna(''); \
-model = SentenceTransformer('BAAI/bge-m3'); \
-emb = model.encode(df['text'].tolist()); \
-idx_d = VectorIndex(1024, IndexConfig(index_type='flat', metric='ip')); \
-idx_d.build(np.array(emb), df, 'tickets'); \
-idx_d.save('results/indexes/tickets_dense.index', 'results/indexes/tickets_dense_metadata.parquet', 'results/indexes/tickets_dense_config.json'); \
-idx_s = SparseIndex(BM25Config()); \
-idx_s.build(df['text'].tolist(), df, 'tickets'); \
-idx_s.save('results/indexes/tickets_sparse.pkl', 'results/indexes/tickets_sparse_metadata.parquet', 'results/indexes/tickets_sparse_config.json'); \
-print('✓ Demo indexes generated'); \
-"
+    cd /app && \
+    python /tmp/build_demo_indexes.py && \
+    rm /tmp/build_demo_indexes.py
 
 # Set ownership of working directory (including newly generated indexes)
 RUN chown -R appuser:appgroup /app
