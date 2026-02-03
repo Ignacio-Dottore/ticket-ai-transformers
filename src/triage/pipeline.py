@@ -355,8 +355,12 @@ class TicketTriageSystem:
             raw_status = row.get('status_name', None)
             status = None if (raw_status is None or (isinstance(raw_status, float) and math.isnan(raw_status))) else str(raw_status)
 
+            # Handle NaN values for id
+            raw_id = row.get('id', row.get('ticket_id', row.get('doc_id', 'N/A')))
+            ticket_id = 'N/A' if (raw_id is None or (isinstance(raw_id, float) and math.isnan(raw_id))) else str(raw_id)
+
             items.append({
-                "id": row.get('id', row.get('ticket_id', row.get('doc_id', 'N/A'))),
+                "id": ticket_id,
                 "score": score,
                 "text_preview": str(text)[:200],
                 "priority": priority,
