@@ -16,7 +16,7 @@ import pandas as pd
 
 # Configuration
 API_URL = os.getenv("TICKETAI_API_URL", "http://localhost:8001")
-API_KEY = os.getenv("TICKETAI_API_KEY", "")
+API_KEY = os.getenv("TICKETAI_API_KEY", "ticketai-dev-key-2025")  # Default to demo key
 
 # Shared session with retry logic for transient failures
 _session = requests.Session()
