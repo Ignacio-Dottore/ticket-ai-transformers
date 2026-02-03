@@ -20,6 +20,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 
 from src.rag.pipeline import RAGPipeline, RAGConfig
+from src.utils.anonymizer import Anonymizer
 
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,17 @@ ALLOWED_TOPICS = [
     "sap", "jira", "confluence", "jenkins", "docker",
     "help", "ayuda", "how", "cómo", "what", "qué", "why", "por qué",
     "reset", "restart", "reiniciar", "reboot",
+    # Mobile & notifications
+    "ios", "android", "mobile", "móvil", "app", "aplicación",
+    "notification", "notificación", "push", "alert", "alerta",
+    "sync", "sincronización", "device", "dispositivo",
+    # More IT terms
+    "timeout", "ssl", "certificate", "certificado", "firewall",
+    "proxy", "dns", "ip", "port", "puerto", "log", "debug",
+    "authentication", "autenticación", "token", "session", "sesión",
+    "cache", "memory", "memoria", "disk", "disco", "cpu", "ram",
+    "usuario", "user", "admin", "administrator", "root",
+    "funciona", "no funciona", "falla", "fails", "not working",
 ]
 
 # Patterns that indicate off-topic or harmful queries
@@ -138,6 +150,7 @@ class QAAgentConfig:
     min_results_threshold: int = 1
     min_score_threshold: float = 0.3
     enable_guardrails: bool = True
+    enable_anonymization: bool = True  # Anonymize queries before sending to LLM
     no_answer_message: str = (
         "No encontré información relevante para responder tu pregunta. "
         "¿Quieres que cree un ticket de soporte?"
@@ -177,11 +190,15 @@ class QAAgent:
         else:
             self.rag_pipeline = RAGPipeline(config.rag_config)
 
+        # Initialize anonymizer for PII protection
+        self.anonymizer = Anonymizer() if config.enable_anonymization else None
+
         # Build the agent graph
         self.graph = self._build_graph()
         self.app = self.graph.compile()
 
-        logger.info("QA Agent initialized (guardrails=%s)", config.enable_guardrails)
+        logger.info("QA Agent initialized (guardrails=%s, anonymization=%s)",
+                    config.enable_guardrails, config.enable_anonymization)
 
     def _build_graph(self) -> StateGraph:
         """Build the LangGraph state machine."""
@@ -309,13 +326,23 @@ class QAAgent:
     def _generate_answer_node(self, state: AgentState) -> AgentState:
         """
         Generate answer using LLM with retrieved context.
+
+        If anonymization is enabled, PII is removed from the query before
+        sending to the LLM to protect user privacy.
         """
         query = state["query"]
         logger.info(f"[Generate] Creating answer for: {query}")
 
         try:
-            # Use full RAG pipeline for generation
-            rag_response = self.rag_pipeline.query(query)
+            # Anonymize query before sending to LLM (GDPR compliance)
+            query_for_llm = query
+            if self.anonymizer:
+                query_for_llm = self.anonymizer.anonymize(query)
+                if query_for_llm != query:
+                    logger.info(f"[Generate] Query anonymized: {query[:50]} → {query_for_llm[:50]}")
+
+            # Use full RAG pipeline for generation with anonymized query
+            rag_response = self.rag_pipeline.query(query_for_llm)
 
             state["response"] = rag_response.answer
             state["citations"] = rag_response.citations
