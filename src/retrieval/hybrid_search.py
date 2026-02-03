@@ -33,11 +33,17 @@ class FusionMethod(str, Enum):
     LINEAR = "linear"  # Linear combination of normalized scores
 
 
+def _default_model_path() -> str:
+    """Use local model if available, otherwise download from HF Hub."""
+    local_path = Path("models/bge-m3")
+    return str(local_path) if local_path.exists() else "BAAI/bge-m3"
+
+
 @dataclass
 class HybridConfig:
     """Configuration for hybrid search."""
-    # Model settings
-    model_path: str = "models/bge-m3"
+    # Model settings (HF Hub name or local path)
+    model_path: str = field(default_factory=_default_model_path)
     max_seq_len: int = 512
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
 
