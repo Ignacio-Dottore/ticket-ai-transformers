@@ -196,19 +196,19 @@ async def lifespan(app: FastAPI):
 
     # Configure RAG (supports OLLAMA via env vars)
     llm_provider_str = os.getenv("LLM_PROVIDER", "openai")
-    llm_model = os.getenv("LLM_MODEL", "gpt-5-mini")
+    llm_model = os.getenv("LLM_MODEL", "gpt-4o-mini")
     llm_provider = LLMProvider(llm_provider_str)
 
     rag_config = RAGConfig(
         llm_config=LLMConfig(
             provider=llm_provider,
             model=llm_model,
-            temperature=0.1,
+            temperature=0.1,  # Low for factual answers
             max_tokens=1000,
         ),
         hybrid_config=HybridConfig(
             top_k=10,
-            sources=["tickets"],
+            sources=["tickets", "docs"],
         ),
     )
 
@@ -233,7 +233,7 @@ async def lifespan(app: FastAPI):
     # Load RAG indexes
     logger.info("Loading RAG indexes...")
     try:
-        triage_system.load_rag(sources=["tickets"])
+        triage_system.load_rag(sources=["tickets", "docs"])
         logger.info("RAG indexes loaded successfully")
     except Exception as e:
         logger.warning(f"Could not load RAG indexes: {e}")

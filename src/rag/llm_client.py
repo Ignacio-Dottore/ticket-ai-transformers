@@ -27,7 +27,7 @@ class LLMProvider(str, Enum):
 class LLMConfig:
     """Configuration for LLM client."""
     provider: LLMProvider = LLMProvider.OPENAI
-    model: str = "gpt-5-mini"  # or claude-3-5-sonnet-20241022, etc.
+    model: str = "gpt-4o-mini"  # or claude-3-5-sonnet-20241022, etc.
     temperature: float = 0.1  # Low for factual answers
     max_tokens: int = 1000
     api_key: Optional[str] = None  # Will use env var if not provided
@@ -79,9 +79,7 @@ class OpenAIClient(BaseLLMClient):
         try:
             response = self.client.chat.completions.create(
                 model=self.config.model,
-                messages=[
-                    {"role": "user", "content": prompt}
-                ],
+                messages=[{"role": "user", "content": prompt}],
                 temperature=self.config.temperature,
                 max_tokens=self.config.max_tokens,
             )
@@ -96,9 +94,7 @@ class OpenAIClient(BaseLLMClient):
         try:
             stream = self.client.chat.completions.create(
                 model=self.config.model,
-                messages=[
-                    {"role": "user", "content": prompt}
-                ],
+                messages=[{"role": "user", "content": prompt}],
                 temperature=self.config.temperature,
                 max_tokens=self.config.max_tokens,
                 stream=True,
