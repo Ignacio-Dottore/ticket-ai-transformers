@@ -1,26 +1,10 @@
 #!/bin/bash
 set -e
 
-# Generate indexes if they don't exist
-if [ ! -f "/app/results/indexes/tickets_dense.index" ]; then
-    echo "Generating FAISS indexes (first run)..."
-    python -c "
-from pathlib import Path
-from src.retrieval.hybrid_search import HybridSearch, HybridConfig
+echo "TicketAI Container Starting..."
 
-# Ensure output directory exists
-Path('/app/results/indexes').mkdir(parents=True, exist_ok=True)
-
-# Initialize and build indexes
-config = HybridConfig()
-search = HybridSearch(config)
-search.build_index(
-    csv_path='/app/examples/demo_data/tickets_demo.csv',
-    output_dir='/app/results/indexes'
-)
-print('✓ Indexes generated successfully')
-"
-fi
+# Note: Indexes are pre-built and copied to /app/results/
+# If they don't exist, the API will fail to load RAG but will still work for ML-only triage
 
 # Start FastAPI in background
 echo "Starting FastAPI on port 8001..."
