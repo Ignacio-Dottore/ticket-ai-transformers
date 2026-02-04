@@ -391,7 +391,8 @@ with tab2:
             st.write(f"Found **{results.get('count', 0)}** results")
 
             for i, item in enumerate(results.get("results", []), 1):
-                with st.expander(f"#{i} - {item.get('source', 'unknown')} (score: {item.get('score', 0):.3f})"):
+                score = item.get('score') or 0
+                with st.expander(f"#{i} - {item.get('source', 'unknown')} (score: {score:.3f})"):
                     st.write(f"**ID:** {item.get('id', 'N/A')}")
                     st.write(f"**Preview:** {item.get('text_preview', 'N/A')}")
 
