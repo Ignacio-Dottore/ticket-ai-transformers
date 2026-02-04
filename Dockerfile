@@ -39,21 +39,20 @@ ENV PATH=/home/appuser/.local/bin:$PATH
 COPY --chown=appuser:appgroup src/ ./src/
 COPY --chown=appuser:appgroup config/ ./config/
 COPY --chown=appuser:appgroup examples/ ./examples/
+COPY --chown=appuser:appgroup scripts/ ./scripts/
 # Note: models/ is not copied - sentence-transformers downloads from HF Hub automatically
 
 # Copy demo results as default /app/results (can be overridden by a volume mount)
 COPY --chown=appuser:appgroup examples/demo_results/ /app/results/
 
-# Copy build script and startup script
-COPY --chown=appuser:appgroup scripts/build_demo_indexes.py /tmp/build_demo_indexes.py
+# Copy startup script
 COPY --chown=appuser:appgroup docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 # Generate FAISS indexes for demo tickets during build (as root, before switching user)
 RUN mkdir -p /app/results/indexes && \
     cd /app && \
-    python /tmp/build_demo_indexes.py && \
-    rm /tmp/build_demo_indexes.py
+    python scripts/build_demo_indexes.py
 
 # Set ownership of working directory (including newly generated indexes)
 RUN chown -R appuser:appgroup /app
