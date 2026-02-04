@@ -50,7 +50,9 @@ COPY --chown=appuser:appgroup docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 # Generate FAISS indexes for demo tickets during build (as root, before switching user)
-RUN mkdir -p /app/results/indexes && /home/appuser/.local/bin/python <<'EOF'
+RUN mkdir -p /app/results/indexes && \
+    PYTHONPATH=/home/appuser/.local/lib/python3.10/site-packages:/app \
+    python3 <<'EOF'
 import sys
 from pathlib import Path
 sys.path.insert(0, '/app')
