@@ -50,9 +50,37 @@ COPY --chown=appuser:appgroup docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 # Generate FAISS indexes for demo tickets during build (as root, before switching user)
-RUN mkdir -p /app/results/indexes && \
-    cd /app && \
-    python scripts/build_demo_indexes.py
+RUN mkdir -p /app/results/indexes && python3 <<'EOF'
+import sys
+from pathlib import Path
+sys.path.insert(0, '/app')
+
+from src.retrieval.vector_index import VectorIndex, IndexConfig
+from src.retrieval.sparse_index import SparseIndex, BM25Config
+import pandas as pd
+import numpy as np
+from sentence_transformers import SentenceTransformer
+
+print("Building FAISS indexes for demo tickets...")
+df = pd.read_csv('examples/demo_data/tickets_demo.csv')
+df['text'] = df['summary'].fillna('') + ' ' + df['description'].fillna('')
+
+print("Loading BGE-M3 model...")
+model = SentenceTransformer('BAAI/bge-m3')
+embeddings = model.encode(df['text'].tolist())
+
+print("Building dense index...")
+dense_index = VectorIndex(dimension=1024, config=IndexConfig(index_type='flat', metric='ip'))
+dense_index.build(np.array(embeddings), df, 'tickets')
+dense_index.save('results/indexes/tickets_dense.index', 'results/indexes/tickets_dense_metadata.parquet', 'results/indexes/tickets_dense_config.json')
+
+print("Building sparse index...")
+sparse_index = SparseIndex(BM25Config())
+sparse_index.build(df['text'].tolist(), df, 'tickets')
+sparse_index.save('results/indexes/tickets_sparse.pkl', 'results/indexes/tickets_sparse_metadata.parquet', 'results/indexes/tickets_sparse_config.json')
+
+print("✓ Indexes generated successfully")
+EOF
 
 # Set ownership of working directory (including newly generated indexes)
 RUN chown -R appuser:appgroup /app
