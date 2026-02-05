@@ -305,3 +305,4 @@ def run(cfg: EmbedConfig) -> None:
         json.dump(run_metadata, fh, indent=2)
 
     log.info("DONE.")
+    
