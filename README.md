@@ -170,7 +170,7 @@ TicketAI/
 | **ML/NLP** | PyTorch, SentenceTransformers (BGE-M3), scikit-learn |
 | **Vector Search** | FAISS (dense), BM25 (sparse) |
 | **Agent Framework** | LangGraph (state machine orchestration) |
-| **LLM** | OpenAI GPT-5-mini (configurable) |
+| **LLM** | OpenAI GPT-4o-mini (configurable) |
 | **API** | FastAPI, Pydantic |
 | **UI** | Streamlit |
 | **Data** | Pandas, NumPy |
