@@ -1,0 +1,12 @@
+{
+  "dimension": 1024,
+  "index_type": "hnsw",
+  "metric": "ip",
+  "nlist": 100,
+  "nprobe": 10,
+  "ef_search": 64,
+  "ef_construction": 40,
+  "use_gpu": false,
+  "source_type": "tickets",
+  "num_vectors": 60
+}
