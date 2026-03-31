@@ -199,6 +199,22 @@ Check the logs for validation pass rates and the saved mapping path.
 
 ## Validation
 
+### Latest Validation Results (2026-03-13)
+
+Validated against the current output files on disk:
+
+| Dataset | Records | Pass Rate | File Date |
+|---------|---------|-----------|-----------|
+| Tickets (`tickets_hybrid_final.csv`) | 80,276 | **100%** | 2025-12-13 |
+| Comments (`comments_narrative.csv`) | 707,502 | **100%** | 2025-12-10 |
+
+**Note**: A previous pipeline run (2025-12-05) logged pass rates of 73.2% (tickets) and
+63.3% (comments) due to `PHONE_LEAK` detections. The output files were re-processed
+on 2025-12-10/13, and the current versions on disk pass validation at 100%.
+No residual emails, phone numbers, or Jira mentions were found using the same
+`PIIValidator` regex patterns, nor with alternative loose patterns (phones with
+spaces/dashes, DNI, NIE).
+
 ### Validate Individual Text
 
 ```python
@@ -381,24 +397,30 @@ The anonymizer automatically tracks:
 - Total entities anonymized
 - Breakdown by entity type (PERSON, EMAIL, JIRA_MENTION, etc.)
 
-Example output:
+Output from the latest full pipeline run (2025-12-05):
 ```
 ============================================================
 ANONYMIZATION STATISTICS
 ============================================================
-Texts processed: 50,000
-Total entities anonymized: 125,432
+Texts processed: 2,283,060
+Total entities anonymized: 464,475
 
 Entities by type:
-  PERSON              : 45,123
-  EMAIL_ADDRESS       : 23,456
-  JIRA_MENTION        : 18,234
-  IP_ADDRESS          : 12,345
-  URL_FALLBACK        : 11,234
-  HISPANIC_NAME_REGEX : 8,901
-  SLACK_MENTION       : 6,139
+  HISPANIC_NAME_REGEX : 244,801
+  EMAIL_FALLBACK      : 83,234
+  URL_FALLBACK        : 59,536
+  JIRA_MENTION        : 44,874
+  IP_ADDRESS          : 26,382
+  SLACK_MENTION       : 5,552
 ============================================================
+Total mappings saved: 43,895
+  PERSON: 64 | EMAIL: 124 | IP: 4,983 | URL: 32,276 | USER: 2,302
 ```
+
+**Key improvement**: The Hispanic name regex was reduced from a catch-all pattern
+(17,822 PERSON mappings, mostly false positives) to an explicit list of common
+Spanish names (64 PERSON mappings). This eliminated 99.6% of false positives
+while retaining real PII detection.
 
 ---
 
