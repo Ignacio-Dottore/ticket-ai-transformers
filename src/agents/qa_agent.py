@@ -290,10 +290,14 @@ class QAAgent:
 
             # Convert to list of dicts for state
             if not results_df.empty:
-                # Filter by minimum score
-                if "final_score" in results_df.columns:
+                # Filter by minimum score (hybrid_score is the fused ranking score)
+                score_col = next(
+                    (c for c in ["hybrid_score", "final_score", "score"] if c in results_df.columns),
+                    None,
+                )
+                if score_col:
                     results_df = results_df[
-                        results_df["final_score"] >= self.config.min_score_threshold
+                        results_df[score_col] >= self.config.min_score_threshold
                     ]
 
                 results = results_df.head(10).to_dict("records")
