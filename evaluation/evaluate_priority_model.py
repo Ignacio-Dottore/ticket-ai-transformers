@@ -20,7 +20,8 @@ from __future__ import annotations
 import argparse
 import time
 import tracemalloc
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -29,11 +30,13 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
+    confusion_matrix,
     f1_score,
     precision_score,
     recall_score,
 )
-from sklearn.model_selection import StratifiedKFold
+from sklearn.dummy import DummyClassifier
+from sklearn.model_selection import StratifiedKFold, cross_val_score
 from sklearn.pipeline import Pipeline
 
 ISSUE_TYPE_NORMALIZATION = {
@@ -61,6 +64,7 @@ class FoldMetrics:
     train_time_s: float
     inference_time_ms_per_ticket: float
     peak_memory_mb: float
+    confusion_mat: np.ndarray = None
 
 
 def _build_text(df: pd.DataFrame, text_cols: list[str]) -> pd.Series:
@@ -139,6 +143,7 @@ def evaluate_fold(
     # Calculate metrics
     acc = accuracy_score(y_test, y_pred)
     f1_mac = f1_score(y_test, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y_test, y_pred, labels=labels)
 
     precision_per_class = {}
     recall_per_class = {}
@@ -168,6 +173,7 @@ def evaluate_fold(
         train_time_s=train_time,
         inference_time_ms_per_ticket=inference_time_per_ticket_ms,
         peak_memory_mb=peak_memory / (1024 * 1024),
+        confusion_mat=cm,
     )
 
 
@@ -270,7 +276,66 @@ def print_results(fold_metrics: list[FoldMetrics]) -> None:
             f"{m.peak_memory_mb:>12.1f}"
         )
 
+    # Aggregated confusion matrix (sum across all folds)
+    cms = [m.confusion_mat for m in fold_metrics if m.confusion_mat is not None]
+    if cms:
+        cm_total = sum(cms)
+        print("\n## Confusion Matrix (aggregated across all folds)\n")
+        print(f"{'':>10}", end="")
+        for label in labels:
+            print(f"{label:>10}", end="")
+        print("  ← predicted")
+        for i, true_label in enumerate(labels):
+            print(f"{true_label:>10}", end="")
+            for j in range(len(labels)):
+                print(f"{cm_total[i, j]:>10}", end="")
+            print()
+        print("↑ actual")
+
+        # Save as CSV
+        out_path = Path("results/priority_predictor/confusion_matrix.csv")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(cm_total, index=labels, columns=labels).to_csv(out_path)
+        print(f"\n  Saved → {out_path}")
+
     print("\n" + "=" * 70)
+
+
+def print_baseline(
+    input_csv: str,
+    text_cols: list[str],
+    label_col: str,
+    n_folds: int = 5,
+    max_samples: Optional[int] = None,
+) -> None:
+    """Compute and print DummyClassifier (majority-class) baseline via 5-fold CV."""
+    df = pd.read_csv(input_csv, low_memory=False)
+    df["_label"] = df[label_col].astype(str).apply(_normalize_priority)
+    df = df[df["_label"].notna()].copy()
+    if max_samples and len(df) > max_samples:
+        df = df.sample(n=max_samples, random_state=42)
+
+    X = _build_text(df, text_cols).tolist()
+    y = df["_label"].tolist()
+
+    dummy = DummyClassifier(strategy="most_frequent")
+    skf   = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=42)
+
+    acc_scores = cross_val_score(dummy, X, y, cv=skf, scoring="accuracy")
+    f1_scores  = cross_val_score(dummy, X, y, cv=skf, scoring="f1_macro")
+
+    majority_class = max(set(y), key=y.count)
+    class_dist = {c: round(y.count(c) / len(y) * 100, 1) for c in sorted(set(y))}
+
+    print("\n" + "=" * 70)
+    print("BASELINE: DummyClassifier (strategy=most_frequent) — 5-Fold CV")
+    print("=" * 70)
+    print(f"  Majority class : {majority_class} ({class_dist[majority_class]}% of dataset)")
+    print(f"  Class distribution: {class_dist}")
+    print(f"  Accuracy  : {np.mean(acc_scores):.4f} ± {np.std(acc_scores):.4f}")
+    print(f"  F1-macro  : {np.mean(f1_scores):.4f} ± {np.std(f1_scores):.4f}")
+    print("  (F1-macro ≈ 0 because only the majority class gets F1 > 0)")
+    print("=" * 70)
 
 
 def main():
@@ -293,6 +358,13 @@ def main():
     )
 
     print_results(fold_metrics)
+    print_baseline(
+        input_csv=args.input_csv,
+        text_cols=args.text_cols,
+        label_col=args.label_col,
+        n_folds=args.n_folds,
+        max_samples=args.max_samples,
+    )
 
 
 if __name__ == "__main__":

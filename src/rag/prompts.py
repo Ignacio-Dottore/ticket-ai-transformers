@@ -15,6 +15,7 @@ class PromptType(str, Enum):
     HOW_TO = "how_to"
     EXPLANATION = "explanation"
     GENERAL = "general"
+    RESTRICTIVE = "restrictive"
 
 
 class PromptTemplate:
@@ -179,6 +180,35 @@ Answer (in the same language as the question):"""
 )
 
 
+# Restrictive Template — maximises faithfulness by prohibiting any inference
+# beyond what is literally present in the context.
+RESTRICTIVE_TEMPLATE = PromptTemplate(
+    system_prompt="""Responde la pregunta del usuario usando ÚNICAMENTE información
+literal presente en el contexto provisto. Reglas estrictas:
+
+1. Cada afirmación factual de tu respuesta DEBE estar respaldada
+   por texto explícito del contexto.
+2. Si la información no está en el contexto, responde exactamente:
+   "No se encontró información relevante en la base de conocimiento."
+3. NO infieras, NO completes, NO uses conocimiento general.
+4. NO añadas detalles específicos (números concretos, nombres,
+   fechas, parámetros, comandos) que no estén textualmente en el
+   contexto.
+5. Si solo parte de la respuesta está en el contexto, responde solo
+   esa parte y di explícitamente qué información falta.
+6. Si la pregunta es en inglés, responde en inglés. Si es en
+   español, responde en español. Mantené las reglas anteriores en
+   ambos idiomas.""",
+
+    user_prompt_template="""Contexto:
+{context}
+
+Pregunta: {query}
+
+Respuesta:"""
+)
+
+
 # Template registry
 PROMPT_TEMPLATES = {
     PromptType.TECHNICAL_SUPPORT: TECHNICAL_SUPPORT_TEMPLATE,
@@ -186,6 +216,7 @@ PROMPT_TEMPLATES = {
     PromptType.HOW_TO: HOW_TO_TEMPLATE,
     PromptType.EXPLANATION: EXPLANATION_TEMPLATE,
     PromptType.GENERAL: GENERAL_TEMPLATE,
+    PromptType.RESTRICTIVE: RESTRICTIVE_TEMPLATE,
 }
 
 
