@@ -38,12 +38,24 @@ from openai import OpenAI
 load_dotenv()
 
 from src.rag import RAGPipeline, RAGConfig, RAGResponse
+from src.rag.context_builder import ContextConfig
 from src.rag.llm_client import LLMConfig, LLMProvider
 from src.rag.prompts import create_faithfulness_check_prompt, PromptType
 from src.retrieval.hybrid_search import HybridConfig, FusionMethod
 from src.utils.config import load_yaml_config
 
-NO_INFO_PHRASE = "no se encontró información relevante en la base de conocimiento"
+NO_INFO_PHRASES = (
+    "no se encontró información relevante en la base de conocimiento",
+    "no relevant information was found in the knowledge base",
+)
+
+
+def is_no_info(answer: str) -> bool:
+    """True if the answer is a clean abstention in either supported language."""
+    if not isinstance(answer, str):
+        return False
+    lo = answer.lower()
+    return any(p in lo for p in NO_INFO_PHRASES)
 
 logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -198,7 +210,20 @@ def build_pipeline(
         temperature=effective_temp,
         max_tokens=cfg.get("llm", {}).get("max_tokens", 1000),
     )
-    rag_config = RAGConfig(hybrid_config=hybrid_config, llm_config=llm_config)
+    ctx_cfg = cfg.get("context", {})
+    context_config = ContextConfig(
+        max_chunks=ctx_cfg.get("max_chunks", 5),
+        max_chars_per_chunk=ctx_cfg.get("max_chars_per_chunk", 500),
+        include_metadata=ctx_cfg.get("include_metadata", True),
+        include_scores=ctx_cfg.get("include_scores", False),
+        separator=ctx_cfg.get("separator", "\n\n---\n\n"),
+        add_chunk_numbers=ctx_cfg.get("add_chunk_numbers", True),
+    )
+    rag_config = RAGConfig(
+        hybrid_config=hybrid_config,
+        llm_config=llm_config,
+        context_config=context_config,
+    )
     pipeline = RAGPipeline(rag_config)
     pipeline.load_indexes(index_dir)
     return pipeline
@@ -276,7 +301,7 @@ def evaluate(
         rag_latency_ms = (time.time() - t0) * 1000
         answer = response.answer
         context = response.context[:max_context_chars]  # Truncate for judge prompt
-        no_info = NO_INFO_PHRASE in answer.lower()
+        no_info = is_no_info(answer)
 
         # --- LLM-as-judge ---
         faith_result = call_judge(
@@ -338,6 +363,13 @@ def evaluate(
     lat_mean = df["rag_latency_ms"].dropna().mean()
     no_info_count = int(df["no_info_response"].sum()) if "no_info_response" in df.columns else 0
 
+    # Behavior metrics — interpretation depends on whether this set is in-scope
+    # (grounded) or out-of-scope (robustness):
+    #   - On grounded set: abstention = false negative; you want it LOW.
+    #   - On OOD set:      abstention = correct; you want it HIGH.
+    abstention_rate = no_info_count / n if n else float("nan")
+    false_answer_rate = 1.0 - abstention_rate if n else float("nan")
+
     print("\n" + "=" * 65)
     print("RAG QUALITY EVALUATION SUMMARY  (RAGAS-adapted, Es et al. EACL 2024)")
     print("=" * 65)
@@ -346,7 +378,10 @@ def evaluate(
     print(f"  Answer Relevance   : {rel_m:.2f}   [95% CI {rel_lo:.2f}–{rel_hi:.2f}]  (1–5)")
     print(f"  Context Precision  : {prec_m:.3f}  [95% CI {prec_lo:.3f}–{prec_hi:.3f}]  (0/1)")
     print(f"  Avg RAG latency    : {lat_mean:.0f} ms")
-    print(f"  'No info' responses: {no_info_count}/{n}")
+    print(f"  Abstention rate    : {abstention_rate:.3f}  ({no_info_count}/{n})  "
+          f"[good ↑ on OOD set, bad ↑ on grounded set]")
+    print(f"  False-answer rate  : {false_answer_rate:.3f}  "
+          f"({n - no_info_count}/{n})  [model produced claims; only meaningful on OOD set]")
     print()
 
     # By category
@@ -376,8 +411,10 @@ def main():
     parser.add_argument(
         "--max-context-chars",
         type=int,
-        default=3000,
-        help="Truncate context sent to judge (default 3000 chars)",
+        default=8000,
+        help="Truncate context sent to judge (default 8000 chars). "
+             "Should be ≥ context_config.max_chunks * max_chars_per_chunk so the judge "
+             "sees the same context the generator did.",
     )
     parser.add_argument(
         "--gen-temperature",

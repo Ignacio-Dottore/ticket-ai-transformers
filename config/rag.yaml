@@ -54,10 +54,10 @@ search:
 # Context Building Configuration
 context:
   # Maximum chunks to include in context
-  max_chunks: 5
+  max_chunks: 8
 
   # Maximum characters per chunk
-  max_chars_per_chunk: 500
+  max_chars_per_chunk: 1200
 
   # Include metadata in context
   include_metadata: true

@@ -271,11 +271,20 @@ def evaluate(input_csv: Path, verbose: bool = False):
                 print(f"    text: {fn['text']}")
 
     print("\n" + "=" * 65)
+    per_type_rows = []
+    for t in all_types:
+        tp_t = type_tp[t]; fp_t = type_fp[t]; fn_t = type_fn[t]
+        p = tp_t / (tp_t + fp_t) if (tp_t + fp_t) > 0 else 0.0
+        r = tp_t / (tp_t + fn_t) if (tp_t + fn_t) > 0 else 0.0
+        f1 = 2 * p * r / (p + r) if (p + r) > 0 else 0.0
+        per_type_rows.append({"type": t, "tp": tp_t, "fp": fp_t, "fn": fn_t,
+                              "precision": round(p, 3), "recall": round(r, 3), "f1": round(f1, 3)})
     return {
         "precision": overall_prec,
         "recall": overall_recall,
         "f1": overall_f1,
         "tp": total_tp, "fp": total_fp, "fn": total_fn,
+        "per_type": per_type_rows,
     }
 
 
@@ -308,6 +317,10 @@ def main():
             "f1": round(metrics["f1"], 3),
         }]).to_csv(args.output, index=False)
         print(f"Metrics saved → {args.output}")
+
+        per_type_path = args.output.parent / (args.output.stem + "_per_type.csv")
+        pd.DataFrame(metrics["per_type"]).to_csv(per_type_path, index=False)
+        print(f"Per-type metrics saved → {per_type_path}")
 
 
 if __name__ == "__main__":
